@@ -727,7 +727,7 @@ test('run_script argument rules and async activateOnSuccess dispatch', async (t)
     f.ctx,
   )) as CallToolResult;
   assert.equal(both.isError, true);
-  assert.match(resultText(both), /exactly one of code or scriptName/);
+  assert.match(resultText(both), /mutually exclusive/);
 
   const withCode = (await callTool(
     'run_script',
@@ -800,7 +800,15 @@ test('run_script rejects unknown, empty and competing script names', async (t) =
 
   const empty = (await callTool('run_script', { scriptName: '' }, f.ctx)) as CallToolResult;
   assert.equal(empty.isError, true);
-  assert.match(resultText(empty), /INVALID_ARGUMENT: exactly one of code or scriptName is required/);
+  assert.match(resultText(empty), /INVALID_ARGUMENT: scriptName must be a non-empty string/);
+
+  const emptyWithCode = (await callTool(
+    'run_script',
+    { code: 'x', scriptName: '' },
+    f.ctx,
+  )) as CallToolResult;
+  assert.equal(emptyWithCode.isError, true);
+  assert.match(resultText(emptyWithCode), /scriptName must be a non-empty string/);
 
   const both = (await callTool(
     'run_script',
@@ -816,7 +824,7 @@ test('run_script rejects unknown, empty and competing script names', async (t) =
     f.ctx,
   )) as CallToolResult;
   assert.equal(codeAndName.isError, true);
-  assert.match(resultText(codeAndName), /exactly one of code or scriptName/);
+  assert.match(resultText(codeAndName), /mutually exclusive/);
 
   assert.equal(f.gateway.runCalls.length, 0, 'no invalid shape reaches execution');
 });

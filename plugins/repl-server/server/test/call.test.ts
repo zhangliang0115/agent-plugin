@@ -240,7 +240,7 @@ test('argument validation failures are tool-layer errors', async () => {
   const h = harness();
   const missing = asCallResult(await callTool('run_script', {}, h.ctx));
   assert.equal(missing.isError, true);
-  assert.match(textOf(missing), /<error>INVALID_ARGUMENT: exactly one of code or scriptName is required/);
+  assert.match(textOf(missing), /<error>INVALID_ARGUMENT: one of code or scriptName is required/);
 
   const extra = asCallResult(await callTool('run_script', { code: 'x', nope: 1 }, h.ctx));
   assert.equal(extra.isError, true);

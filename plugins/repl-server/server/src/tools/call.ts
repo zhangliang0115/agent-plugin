@@ -215,16 +215,23 @@ async function runScriptCall(input: unknown, ctx: ToolCallContext): Promise<Tool
   const args = validation.value as unknown as RunScriptArguments;
   const hasCode = typeof args.code === 'string';
   const hasId = legacy.scriptId !== undefined;
+  const hasNameField = args.scriptName !== undefined;
   const hasName = typeof args.scriptName === 'string' && args.scriptName !== '';
+  if (hasNameField && !hasName) {
+    return runScriptFailure('INVALID_ARGUMENT', 'scriptName must be a non-empty string');
+  }
   if (hasId && hasName) {
     return runScriptFailure('INVALID_ARGUMENT', 'scriptId is a legacy alias; pass only scriptName');
   }
   const hasScript = hasId || hasName;
-  if ([hasCode, hasScript].filter((present) => present).length !== 1) {
+  if (hasCode && hasScript) {
     return runScriptFailure(
       'INVALID_ARGUMENT',
-      'exactly one of code or scriptName is required',
+      'code and scriptName are mutually exclusive; pass only one',
     );
+  }
+  if (!hasCode && !hasScript) {
+    return runScriptFailure('INVALID_ARGUMENT', 'one of code or scriptName is required');
   }
   if (!hasScript && (args.args !== undefined || args.scriptVersion !== undefined || args.activateOnSuccess !== undefined)) {
     return runScriptFailure(
