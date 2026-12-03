@@ -8,8 +8,10 @@ import {
   isProtocolFrame,
   matchesDetailKeys,
   requestDetailKeys,
+  requestExecutionMode,
   requestRowKey,
   requestRunIds,
+  responseResultType,
   sameRequest,
   toolCallOutcome,
 } from '../src/lib/request-detail.ts';
@@ -28,6 +30,23 @@ test('isAsyncResponse reads the async attribute from the envelope', () => {
   assert.equal(isAsyncResponse(content('<repl-output eval="3"><result>ok</result></repl-output>')), false);
   assert.equal(isAsyncResponse(null), false);
   assert.equal(isAsyncResponse({ result: { content: [] } }), false);
+});
+
+test('responseResultType marks task as async and complete as sync', () => {
+  assert.equal(responseResultType({ result: { resultType: 'task', taskId: 't_1' } }), 'task');
+  assert.equal(responseResultType({ result: { resultType: 'complete' } }), 'complete');
+  assert.equal(responseResultType({ result: {} }), null);
+  assert.equal(responseResultType({ resultIsError: false }), null);
+  assert.equal(responseResultType(null), null);
+});
+
+test('requestExecutionMode marks task dispatch and task polling as async', () => {
+  assert.equal(requestExecutionMode({ method: 'tasks/get', response: { result: { resultType: 'complete', status: 'working' } } }), 'async');
+  assert.equal(requestExecutionMode({ method: 'tasks/cancel', response: { result: { resultType: 'complete' } } }), 'async');
+  assert.equal(requestExecutionMode({ method: 'tools/call', response: { result: { resultType: 'task' } } }), 'async');
+  assert.equal(requestExecutionMode({ method: 'tools/call', response: { result: { resultType: 'complete' } } }), 'sync');
+  assert.equal(requestExecutionMode({ method: 'tools/call', response: { result: { isError: false } } }), null);
+  assert.equal(requestExecutionMode({ method: 'tools/call', response: null }), null);
 });
 
 test('eventWindow pads both request and response timestamps', () => {

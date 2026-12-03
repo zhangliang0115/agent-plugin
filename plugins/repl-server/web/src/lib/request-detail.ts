@@ -20,6 +20,27 @@ export function isAsyncResponse(response: unknown): boolean {
   return text !== null && /<repl-output[^>]*\basync="true"/u.test(text);
 }
 
+/** MCP result type of one response: `task` is an async dispatch, `complete` is sync. */
+export function responseResultType(response: unknown): 'task' | 'complete' | null {
+  if (typeof response !== 'object' || response === null) return null;
+  const result = (response as { result?: unknown }).result;
+  if (typeof result !== 'object' || result === null) return null;
+  const type = (result as { resultType?: unknown }).resultType;
+  return type === 'task' || type === 'complete' ? type : null;
+}
+
+/** Execution mode of one protocol pair; task lifecycle methods belong to the async flow. */
+export function requestExecutionMode(pair: {
+  method?: string | null;
+  response?: unknown;
+}): 'async' | 'sync' | null {
+  if (pair.method === 'tasks/get' || pair.method === 'tasks/cancel') return 'async';
+  const type = responseResultType(pair.response);
+  if (type === 'task') return 'async';
+  if (type === 'complete') return 'sync';
+  return null;
+}
+
 export interface AuditEventLike {
   event?: unknown;
   requestId?: unknown;

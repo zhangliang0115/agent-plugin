@@ -35,6 +35,7 @@ import { formatBytes, formatDuration, formatId, formatNumber, formatTimestamp } 
 import {
   isProtocolFrame,
   matchesDetailKeys,
+  requestExecutionMode,
   requestRowKey,
   sameRequest,
   toolCallOutcome,
@@ -440,6 +441,12 @@ export function RequestsPage(): React.ReactElement {
         ),
     },
     {
+      title: '执行方式',
+      key: 'executionMode',
+      width: 92,
+      render: (_value, pair) => <ExecutionModeCell pair={pair} />,
+    },
+    {
       title: '执行结果',
       key: 'toolResult',
       width: 200,
@@ -640,6 +647,16 @@ export function RequestsPage(): React.ReactElement {
         }}
       />
     </div>
+  );
+}
+
+function ExecutionModeCell({ pair }: { pair: ProtocolFramePair }): React.ReactElement {
+  const mode = requestExecutionMode(pair);
+  if (mode === null) return <span className="muted">—</span>;
+  return (
+    <Tag color={mode === 'async' ? 'blue' : 'default'} bordered={false}>
+      {mode === 'async' ? '异步' : '同步'}
+    </Tag>
   );
 }
 
