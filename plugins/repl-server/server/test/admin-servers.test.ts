@@ -794,7 +794,7 @@ test('PATCH /servers replaces the whole env object, keeping literals as literals
 
 test('parseCreateServer accepts header names with underscores and dots', () => {
   const config = parseCreateServer({
-    id: 'idea-os',
+    id: 'ide',
     transport: 'http',
     url: 'http://127.0.0.1:64342/stream',
     headerKeys: ['IJ_MCP_SERVER_PROJECT_PATH', 'X.Api.Key'],
@@ -808,7 +808,7 @@ test('parseCreateServer accepts header names with underscores and dots', () => {
     assert.throws(
       () =>
         parseCreateServer({
-          id: 'idea-os',
+          id: 'ide',
           transport: 'http',
           url: 'http://127.0.0.1:64342/stream',
           headerKeys: [key],
@@ -2105,9 +2105,9 @@ test('POST /discover/secrets stores literals and resolved placeholders without e
       join(home, '.claude.json'),
       JSON.stringify({
         mcpServers: {
-          hexhub: {
+          dbhub: {
             type: 'http',
-            url: 'https://hexhub.test/mcp',
+            url: 'https://dbhub.test/mcp',
             headers: {
               Authorization: 'Bearer literal-header-value',
               'X-From-Env': '${env:IMPORT_TOKEN}',
@@ -2124,7 +2124,7 @@ test('POST /discover/secrets stores literals and resolved placeholders without e
       join(home, '.kiro', 'settings', 'mcp.json'),
       JSON.stringify({
         mcpServers: {
-          hexhub: {
+          dbhub: {
             command: 'npx',
             env: { API_KEY: '${env:IMPORT_TOKEN}' },
             headers: { Authorization: 'kiro-literal' },
@@ -2158,8 +2158,8 @@ test('POST /discover/secrets stores literals and resolved placeholders without e
       makeRequest('POST', '/admin/api/discover/secrets', {
         body: {
           sourcePath: join(home, '.claude.json'),
-          serverName: 'hexhub',
-          serverId: 'hexhub',
+          serverName: 'dbhub',
+          serverId: 'dbhub',
         },
       }),
     );
@@ -2167,21 +2167,21 @@ test('POST /discover/secrets stores literals and resolved placeholders without e
     assert.deepEqual(bodyOf(first), {
       env: {},
       headers: {
-        Authorization: { $secret: 'disc.hexhub.header.Authorization' },
-        'X-From-Env': { $secret: 'disc.hexhub.header.X-From-Env' },
-        'X-Mixed': { $secret: 'disc.hexhub.header.X-Mixed' },
+        Authorization: { $secret: 'disc.dbhub.header.Authorization' },
+        'X-From-Env': { $secret: 'disc.dbhub.header.X-From-Env' },
+        'X-Mixed': { $secret: 'disc.dbhub.header.X-Mixed' },
       },
       imported: [
-        'disc.hexhub.header.Authorization',
-        'disc.hexhub.header.X-From-Env',
-        'disc.hexhub.header.X-Mixed',
+        'disc.dbhub.header.Authorization',
+        'disc.dbhub.header.X-From-Env',
+        'disc.dbhub.header.X-Mixed',
       ],
       skipped: ['X-Unset', 'X-Object', 'X-Empty'],
     });
     assert.deepEqual(writes, [
-      { name: 'disc.hexhub.header.Authorization', value: 'Bearer literal-header-value' },
-      { name: 'disc.hexhub.header.X-From-Env', value: importTokenValue },
-      { name: 'disc.hexhub.header.X-Mixed', value: ['Bearer', mixedTokenValue].join(' ') },
+      { name: 'disc.dbhub.header.Authorization', value: 'Bearer literal-header-value' },
+      { name: 'disc.dbhub.header.X-From-Env', value: importTokenValue },
+      { name: 'disc.dbhub.header.X-Mixed', value: ['Bearer', mixedTokenValue].join(' ') },
     ]);
 
     const serialized = JSON.stringify(first.body);
@@ -2195,14 +2195,14 @@ test('POST /discover/secrets stores literals and resolved placeholders without e
       makeRequest('POST', '/admin/api/discover/secrets', {
         body: {
           sourcePath: join(home, '.kiro', 'settings', 'mcp.json'),
-          serverName: 'hexhub',
-          serverId: 'hexhub-2',
+          serverName: 'dbhub',
+          serverId: 'dbhub-2',
         },
       }),
     );
     assert.equal(second.status, 200);
-    const apiKeySecret = ['disc', 'hexhub-2', 'env', 'API_KEY'].join('.');
-    const authSecret = ['disc', 'hexhub-2', 'header', 'Authorization'].join('.');
+    const apiKeySecret = ['disc', 'dbhub-2', 'env', 'API_KEY'].join('.');
+    const authSecret = ['disc', 'dbhub-2', 'header', 'Authorization'].join('.');
     assert.deepEqual(bodyOf(second), {
       env: { API_KEY: { $secret: apiKeySecret } },
       headers: { Authorization: { $secret: authSecret } },
@@ -2210,7 +2210,7 @@ test('POST /discover/secrets stores literals and resolved placeholders without e
       skipped: [],
     });
     assert.equal(
-      JSON.stringify(second.body).includes('disc.hexhub.header.Authorization'),
+      JSON.stringify(second.body).includes('disc.dbhub.header.Authorization'),
       false,
     );
   } finally {
@@ -2299,7 +2299,7 @@ test('POST /discover/secrets rejects a registered server id before writing', asy
       join(home, '.claude.json'),
       JSON.stringify({
         mcpServers: {
-          hexhub: { command: 'npx', env: { TOKEN: 'registered-secret-value' } },
+          dbhub: { command: 'npx', env: { TOKEN: 'registered-secret-value' } },
         },
       }),
     );
@@ -2307,7 +2307,7 @@ test('POST /discover/secrets rejects a registered server id before writing', asy
     const writes: string[] = [];
     const handler = createAdminDiscoverHandler({
       servers: {
-        list: () => [{ id: 'hexhub', transport: 'stdio', command: 'npx', args: [] }],
+        list: () => [{ id: 'dbhub', transport: 'stdio', command: 'npx', args: [] }],
       },
       homeDir: home,
       env: { PATH: '/usr/bin' },
@@ -2324,8 +2324,8 @@ test('POST /discover/secrets rejects a registered server id before writing', asy
       makeRequest('POST', '/admin/api/discover/secrets', {
         body: {
           sourcePath: join(home, '.claude.json'),
-          serverName: 'hexhub',
-          serverId: 'hexhub',
+          serverName: 'dbhub',
+          serverId: 'dbhub',
         },
       }),
     );
@@ -2345,7 +2345,7 @@ test('POST /discover/secrets rolls back earlier writes when a later write fails'
       join(home, '.claude.json'),
       JSON.stringify({
         mcpServers: {
-          hexhub: {
+          dbhub: {
             command: 'npx',
             headers: { First: 'first-value', Second: 'second-value', Third: 'third-value' },
           },
@@ -2376,15 +2376,15 @@ test('POST /discover/secrets rolls back earlier writes when a later write fails'
       makeRequest('POST', '/admin/api/discover/secrets', {
         body: {
           sourcePath: join(home, '.claude.json'),
-          serverName: 'hexhub',
-          serverId: 'hexhub',
+          serverName: 'dbhub',
+          serverId: 'dbhub',
         },
       }),
     );
     assert.equal(response.status, 500);
     assert.equal(errorCode(response), 'DISCOVER_SECRET_WRITE_FAILED');
-    assert.deepEqual(writes, ['disc.hexhub.header.First']);
-    assert.deepEqual(deletes, ['disc.hexhub.header.First']);
+    assert.deepEqual(writes, ['disc.dbhub.header.First']);
+    assert.deepEqual(deletes, ['disc.dbhub.header.First']);
 
     const serialized = JSON.stringify(response.body);
     assert.equal(serialized.includes('first-value'), false);

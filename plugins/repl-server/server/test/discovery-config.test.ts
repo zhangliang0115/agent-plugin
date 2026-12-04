@@ -160,7 +160,7 @@ test('POST /servers normalizes toolDiscovery and the view returns it', async () 
     handler,
     request('POST', '/servers', {
       body: {
-        id: 'hexhub',
+        id: 'dbhub',
         transport: 'http',
         url: 'https://example.test/mcp',
         toolDiscovery: {
@@ -182,18 +182,18 @@ test('POST /servers normalizes toolDiscovery and the view returns it', async () 
     maxTools: 50,
     prepareOnCall: true,
   });
-  assert.deepEqual(store.records.get('hexhub')?.toolDiscovery, server['toolDiscovery']);
+  assert.deepEqual(store.records.get('dbhub')?.toolDiscovery, server['toolDiscovery']);
 });
 
 test('PATCH /servers/:id validates toolDiscovery and clears it with null', async () => {
   const store = new MemoryServerStore();
-  await addHttpServer(store, 'hexhub');
+  await addHttpServer(store, 'dbhub');
   const handler = createHandler(store);
   const revision = await store.revision();
 
   const secret = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: {
         toolDiscovery: {
           mode: 'search',
@@ -213,7 +213,7 @@ test('PATCH /servers/:id validates toolDiscovery and clears it with null', async
 
   const staticWithField = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: { toolDiscovery: { mode: 'static', maxTools: 10 } },
       ifMatch: revision,
     }),
@@ -233,7 +233,7 @@ test('PATCH /servers/:id validates toolDiscovery and clears it with null', async
   })();
   const deep = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: {
         toolDiscovery: { mode: 'search', searchTool: 'search_tools', args: tooDeep },
       },
@@ -245,7 +245,7 @@ test('PATCH /servers/:id validates toolDiscovery and clears it with null', async
 
   const oversized = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: {
         toolDiscovery: {
           mode: 'search',
@@ -261,7 +261,7 @@ test('PATCH /servers/:id validates toolDiscovery and clears it with null', async
 
   const unknownKey = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: { toolDiscovery: { mode: 'search', searchTool: 'search_tools', wat: 1 } },
       ifMatch: revision,
     }),
@@ -271,7 +271,7 @@ test('PATCH /servers/:id validates toolDiscovery and clears it with null', async
 
   const saved = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: { toolDiscovery: { mode: 'search', searchTool: 'search_tools' } },
       ifMatch: revision,
     }),
@@ -285,7 +285,7 @@ test('PATCH /servers/:id validates toolDiscovery and clears it with null', async
   const nextRevision = bodyOf(saved)['revision'] as number;
   const cleared = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: { toolDiscovery: null },
       ifMatch: nextRevision,
     }),
@@ -298,13 +298,13 @@ test('switching mode back to static commits without an admin-layer demotion hook
   // The real store demotes discovered rows inside the same transaction; the
   // handler must no longer need a discovery dependency to make the switch.
   const store = new MemoryServerStore();
-  await addHttpServer(store, 'hexhub');
+  await addHttpServer(store, 'dbhub');
   const handler = createHandler(store);
   const revision = await store.revision();
 
   const saved = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: { toolDiscovery: { mode: 'search', searchTool: 'search_tools' } },
       ifMatch: revision,
     }),
@@ -318,14 +318,14 @@ test('switching mode back to static commits without an admin-layer demotion hook
   const nextRevision = bodyOf(saved)['revision'] as number;
   const cleared = await call(
     handler,
-    request('PATCH', '/servers/hexhub', {
+    request('PATCH', '/servers/dbhub', {
       body: { toolDiscovery: { mode: 'static' } },
       ifMatch: nextRevision,
     }),
   );
   assert.equal(cleared.status, 200);
   assert.equal((bodyOf(cleared)['server'] as Record<string, unknown>)['toolDiscovery'], null);
-  assert.equal(store.records.get('hexhub')?.toolDiscovery, null);
+  assert.equal(store.records.get('dbhub')?.toolDiscovery, null);
 });
 
 test('builtin servers cannot configure tool discovery', async () => {
@@ -419,7 +419,7 @@ function lazyServer(id: string): ServerConfig {
 }
 
 test('config export → import round-trip keeps toolDiscovery and reports no change', async (t) => {
-  const { handler } = await configHarness(t, [lazyServer('hexhub')]);
+  const { handler } = await configHarness(t, [lazyServer('dbhub')]);
   const exported = await call(handler, request('GET', '/config/export'));
   assert.equal(exported.status, 200);
   const document = exported.body as ConfigDocument;
@@ -442,7 +442,7 @@ test('config export → import round-trip keeps toolDiscovery and reports no cha
 });
 
 test('config import rejects an invalid toolDiscovery with the 422 discovery code', async (t) => {
-  const { handler } = await configHarness(t, [lazyServer('hexhub')]);
+  const { handler } = await configHarness(t, [lazyServer('dbhub')]);
   const response = await call(
     handler,
     request('POST', '/config/import', {
@@ -487,18 +487,18 @@ test('config import rejects an invalid toolDiscovery with the 422 discovery code
 });
 
 test('changing only toolDiscovery marks the config diff as changed', async (t) => {
-  const { admin } = await configHarness(t, [lazyServer('hexhub')]);
+  const { admin } = await configHarness(t, [lazyServer('dbhub')]);
   const document = await admin.exportConfig();
   const entry = document.servers[0];
   assert.ok(entry !== undefined);
   entry.toolDiscovery = { ...entry.toolDiscovery, prepareOnCall: true } as typeof entry.toolDiscovery;
   const dry = await admin.importConfig(document, { dryRun: true });
   assert.ok('diff' in dry);
-  assert.deepEqual(dry.diff.changed, ['hexhub']);
+  assert.deepEqual(dry.diff.changed, ['dbhub']);
 });
 
 test('old documents without toolDiscovery import as static', async (t) => {
-  const { store } = await configHarness(t, [lazyServer('hexhub')]);
+  const { store } = await configHarness(t, [lazyServer('dbhub')]);
   const handler = createAdminConfigRoutes({
     secrets: createFileSecretStore(await mkdtemp(join(tmpdir(), 'repl-discovery-config-'))),
     servers: store,
@@ -509,12 +509,12 @@ test('old documents without toolDiscovery import as static', async (t) => {
     request('POST', '/config/import', {
       body: {
         version: 1,
-        servers: [{ id: 'hexhub', transport: 'stdio', command: 'node' }],
+        servers: [{ id: 'dbhub', transport: 'stdio', command: 'node' }],
       },
     }),
   );
   assert.equal(response.status, 200, JSON.stringify(response.body));
-  assert.equal(store.records.get('hexhub')?.toolDiscovery ?? null, null);
+  assert.equal(store.records.get('dbhub')?.toolDiscovery ?? null, null);
 });
 
 test('__proto__ inside discovery args is canonicalized as data, not a prototype', () => {

@@ -439,20 +439,20 @@ test('server discoveryJson round-trips as opaque JSON text', (t) => {
   const discovery = JSON.stringify({ mode: 'search', searchTool: 'search_tools', query: 'database' });
 
   const created = createServer(db, {
-    id: 'hexhub',
-    label: 'Hexhub',
+    id: 'dbhub',
+    label: 'DbHub',
     transport: 'http',
     url: 'https://example.test/mcp',
     discoveryJson: discovery,
   });
   assert.equal(created.server.discoveryJson, discovery);
 
-  const updated = updateServer(db, 'hexhub', {
+  const updated = updateServer(db, 'dbhub', {
     discoveryJson: JSON.stringify({ mode: 'search', searchTool: 'find' }),
   });
   assert.equal(updated?.server.discoveryJson, '{"mode":"search","searchTool":"find"}');
 
-  const cleared = updateServer(db, 'hexhub', { discoveryJson: null });
+  const cleared = updateServer(db, 'dbhub', { discoveryJson: null });
   assert.equal(cleared?.server.discoveryJson, null);
 
   assert.throws(
@@ -470,16 +470,16 @@ test('server discoveryJson round-trips as opaque JSON text', (t) => {
 
 test('upsertTool records and preserves the discovery source', (t) => {
   const { db } = openFixture(t);
-  createServer(db, { id: 'hexhub', label: 'Hexhub', transport: 'stdio', command: 'node' });
+  createServer(db, { id: 'dbhub', label: 'DbHub', transport: 'stdio', command: 'node' });
 
-  const declared = upsertTool(db, 'hexhub', {
+  const declared = upsertTool(db, 'dbhub', {
     name: 'search_tools',
     description: 'Search upstream tools',
     inputSchema: { type: 'object' },
   });
   assert.equal(declared.tool.discoveredVia, 'static', 'new rows default to static');
 
-  const scanned = upsertTool(db, 'hexhub', {
+  const scanned = upsertTool(db, 'dbhub', {
     name: 'lazy_tool',
     description: 'Discovered later',
     inputSchema: { type: 'object' },
@@ -487,14 +487,14 @@ test('upsertTool records and preserves the discovery source', (t) => {
   });
   assert.equal(scanned.tool.discoveredVia, 'search');
 
-  const rediscovered = upsertTool(db, 'hexhub', {
+  const rediscovered = upsertTool(db, 'dbhub', {
     name: 'search_tools',
     inputSchema: { type: 'object' },
     discoveredVia: 'search',
   });
   assert.equal(rediscovered.tool.discoveredVia, 'static', 'static rows are not overwritten by default');
 
-  const overwritten = upsertTool(db, 'hexhub', {
+  const overwritten = upsertTool(db, 'dbhub', {
     name: 'search_tools',
     inputSchema: { type: 'object' },
     discoveredVia: 'search',
@@ -502,17 +502,17 @@ test('upsertTool records and preserves the discovery source', (t) => {
   });
   assert.equal(overwritten.tool.discoveredVia, 'search');
 
-  const refreshed = upsertTool(db, 'hexhub', {
+  const refreshed = upsertTool(db, 'dbhub', {
     name: 'lazy_tool',
     inputSchema: { type: 'object' },
   });
   assert.equal(refreshed.tool.discoveredVia, 'search', 'a plain upsert never downgrades to static');
 
   // 08 annotation writes reuse the exported helpers without touching the source.
-  const current = getTool(db, 'hexhub', 'lazy_tool');
+  const current = getTool(db, 'dbhub', 'lazy_tool');
   assert.ok(current);
   writeToolRow(db, applyToolPatch(current, { description: 'AI description', tags: ['ai'] }));
-  const reread = getTool(db, 'hexhub', 'lazy_tool');
+  const reread = getTool(db, 'dbhub', 'lazy_tool');
   assert.equal(reread?.descriptionOverride, 'AI description');
   assert.deepEqual(reread?.tags, ['ai']);
   assert.equal(reread?.discoveredVia, 'search');
@@ -527,63 +527,63 @@ test('updateServer demotes search rows only when discovery leaves search mode', 
   const { db } = openFixture(t);
   const searchJson = JSON.stringify({ mode: 'search', searchTool: 'search_tools' });
   createServer(db, {
-    id: 'hexhub',
-    label: 'Hexhub',
+    id: 'dbhub',
+    label: 'DbHub',
     transport: 'stdio',
     command: 'node',
     discoveryJson: searchJson,
   });
-  upsertTool(db, 'hexhub', { name: 'search_tools', inputSchema: { type: 'object' } });
-  upsertTool(db, 'hexhub', {
+  upsertTool(db, 'dbhub', { name: 'search_tools', inputSchema: { type: 'object' } });
+  upsertTool(db, 'dbhub', {
     name: 'lazy_tool',
     inputSchema: { type: 'object' },
     discoveredVia: 'search',
   });
-  upsertTool(db, 'hexhub', {
+  upsertTool(db, 'dbhub', {
     name: 'kept_tool',
     inputSchema: { type: 'object' },
     discoveredVia: 'search',
   });
-  patchTool(db, 'hexhub', 'kept_tool', { staleOverride: true });
-  upsertTool(db, 'hexhub', { name: 'static_tool', inputSchema: { type: 'object' } });
+  patchTool(db, 'dbhub', 'kept_tool', { staleOverride: true });
+  upsertTool(db, 'dbhub', { name: 'static_tool', inputSchema: { type: 'object' } });
 
   // Remaining in search mode (or editing unrelated fields) never demotes.
-  updateServer(db, 'hexhub', {
+  updateServer(db, 'dbhub', {
     discoveryJson: JSON.stringify({ mode: 'search', searchTool: 'search_tools', query: 'x' }),
   });
-  updateServer(db, 'hexhub', { label: 'Hexhub 2' });
-  assert.equal(getTool(db, 'hexhub', 'lazy_tool')?.stale, false);
-  assert.equal(getTool(db, 'hexhub', 'kept_tool')?.stale, false);
+  updateServer(db, 'dbhub', { label: 'DbHub 2' });
+  assert.equal(getTool(db, 'dbhub', 'lazy_tool')?.stale, false);
+  assert.equal(getTool(db, 'dbhub', 'kept_tool')?.stale, false);
 
   const revisionBefore = getRevision(db);
-  const updated = updateServer(db, 'hexhub', { discoveryJson: JSON.stringify({ mode: 'static' }) });
+  const updated = updateServer(db, 'dbhub', { discoveryJson: JSON.stringify({ mode: 'static' }) });
   assert.equal(updated?.revision, revisionBefore + 1, 'one revision for the config write');
 
-  assert.equal(getTool(db, 'hexhub', 'lazy_tool')?.stale, true);
-  assert.equal(getTool(db, 'hexhub', 'kept_tool')?.stale, true, 'staleOverride does not exempt demotion');
-  assert.equal(getTool(db, 'hexhub', 'static_tool')?.stale, false);
-  assert.equal(getTool(db, 'hexhub', 'search_tools')?.stale, false);
+  assert.equal(getTool(db, 'dbhub', 'lazy_tool')?.stale, true);
+  assert.equal(getTool(db, 'dbhub', 'kept_tool')?.stale, true, 'staleOverride does not exempt demotion');
+  assert.equal(getTool(db, 'dbhub', 'static_tool')?.stale, false);
+  assert.equal(getTool(db, 'dbhub', 'search_tools')?.stale, false);
   assert.equal(updated?.server.discoveryJson, JSON.stringify({ mode: 'static' }));
 
   // Repeating the write is idempotent and leaves the rows stale.
-  const again = updateServer(db, 'hexhub', { discoveryJson: null });
+  const again = updateServer(db, 'dbhub', { discoveryJson: null });
   assert.equal(again?.server.discoveryJson, null);
-  assert.equal(getTool(db, 'hexhub', 'lazy_tool')?.stale, true);
-  assert.equal(getTool(db, 'hexhub', 'kept_tool')?.stale, true);
+  assert.equal(getTool(db, 'dbhub', 'lazy_tool')?.stale, true);
+  assert.equal(getTool(db, 'dbhub', 'kept_tool')?.stale, true);
 });
 
 test('a failing demotion rolls the discovery switch back (one transaction)', (t) => {
   const { db } = openFixture(t);
   const searchJson = JSON.stringify({ mode: 'search', searchTool: 'search_tools' });
   createServer(db, {
-    id: 'hexhub',
-    label: 'Hexhub',
+    id: 'dbhub',
+    label: 'DbHub',
     transport: 'stdio',
     command: 'node',
     discoveryJson: searchJson,
   });
-  upsertTool(db, 'hexhub', { name: 'search_tools', inputSchema: { type: 'object' } });
-  upsertTool(db, 'hexhub', {
+  upsertTool(db, 'dbhub', { name: 'search_tools', inputSchema: { type: 'object' } });
+  upsertTool(db, 'dbhub', {
     name: 'lazy_tool',
     inputSchema: { type: 'object' },
     discoveredVia: 'search',
@@ -595,15 +595,15 @@ test('a failing demotion rolls the discovery switch back (one transaction)', (t)
   `);
   try {
     assert.throws(
-      () => updateServer(db, 'hexhub', { discoveryJson: null }),
+      () => updateServer(db, 'dbhub', { discoveryJson: null }),
       /demotion blocked/,
     );
     assert.equal(
-      getServer(db, 'hexhub')?.discoveryJson,
+      getServer(db, 'dbhub')?.discoveryJson,
       searchJson,
       'the server row was rolled back with the failed demotion',
     );
-    assert.equal(getTool(db, 'hexhub', 'lazy_tool')?.stale, false);
+    assert.equal(getTool(db, 'dbhub', 'lazy_tool')?.stale, false);
   } finally {
     db.exec('DROP TRIGGER block_demotion');
   }

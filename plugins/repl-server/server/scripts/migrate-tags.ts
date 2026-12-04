@@ -4,11 +4,11 @@
  * tool. Dry-run by default; `--apply` writes after a consistent backup.
  *
  * Usage:
- *   node server/scripts/migrate-tags.ts [--db <state.db>] [--apply]
+ *   node server/scripts/migrate-tags.ts [--db <state.db>] [--server-tags <file.json>] [--apply]
  * @module
  */
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -38,23 +38,33 @@ interface ToolPlan {
   oldTags: string[];
 }
 
-/** Server-level tags that hold for every tool of the known servers. */
-const COMMON_SERVER_TAGS: Readonly<Record<string, readonly string[]>> = {
+/**
+ * Server-level tags that hold for every tool of the known servers. Only the
+ * built-in and official pseudo servers are known here; tags for your own
+ * servers come from `--server-tags <file.json>`, a `{ "<server id>": ["tag"] }`
+ * map kept outside this repository.
+ */
+const BUILTIN_SERVER_TAGS: Readonly<Record<string, readonly string[]>> = {
   __builtin__: ['builtin'],
   __official__: ['official'],
-  'codegraph-engine': ['code-graph'],
-  'codegraph-ica': ['code-graph'],
-  'elasticsearch-uat-log': ['elasticsearch'],
-  'gitlab-engine': ['gitlab'],
-  'grafana-engine': ['grafana'],
-  'idea-os-code': ['intellij'],
-  'kimi-cu': ['computer-use'],
-  'magpie-memory': ['memory'],
-  'prod-prometheus': ['prometheus'],
-  sentry: ['sentry'],
-  'sentry-shinho': ['sentry'],
-  hexhub: [],
 };
+
+let COMMON_SERVER_TAGS: Readonly<Record<string, readonly string[]>> = BUILTIN_SERVER_TAGS;
+
+function loadServerTags(path: string): Readonly<Record<string, readonly string[]>> {
+  const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`--server-tags ${path}: expected a JSON object mapping server id to tags`);
+  }
+  const extra: Record<string, readonly string[]> = {};
+  for (const [id, tags] of Object.entries(parsed)) {
+    if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')) {
+      throw new Error(`--server-tags ${path}: tags of "${id}" must be a string array`);
+    }
+    extra[id] = tags as string[];
+  }
+  return { ...BUILTIN_SERVER_TAGS, ...extra };
+}
 
 function unique(values: readonly string[]): string[] {
   return [...new Set(values)];
@@ -211,7 +221,7 @@ function backup(db: DatabaseSync, dbPath: string): string {
 
 function usage(): void {
   process.stderr.write(
-    'usage: node server/scripts/migrate-tags.ts [--db <state.db>] [--apply]\n',
+    'usage: node server/scripts/migrate-tags.ts [--db <state.db>] [--server-tags <file.json>] [--apply]\n',
   );
 }
 
@@ -229,6 +239,14 @@ for (let index = 0; index < argv.length; index += 1) {
       process.exit(2);
     }
     dbPath = next;
+    index += 1;
+  } else if (arg === '--server-tags') {
+    const next = argv[index + 1];
+    if (next === undefined || next === '') {
+      usage();
+      process.exit(2);
+    }
+    COMMON_SERVER_TAGS = loadServerTags(next);
     index += 1;
   } else if (arg === '--help' || arg === '-h') {
     usage();

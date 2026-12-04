@@ -114,8 +114,8 @@ test('P-09: invalid, duplicate and non-object elements are classified', () => {
 
 test('P-10: mcp__server__ and server. prefixes are stripped', () => {
   const outcome = parseDiscoveryResult(
-    { tools: [tool('mcp__hexhub__list_tables'), tool('hexhub.list_tables_2')] },
-    'hexhub',
+    { tools: [tool('mcp__dbhub__list_tables'), tool('dbhub.list_tables_2')] },
+    'dbhub',
   );
   assert.deepEqual(
     outcome.tools.map((entry) => entry.name),

@@ -34,7 +34,7 @@ repl-server 是一个 MCP server：模型在持久 JavaScript 沙箱里调用本
 
 ```js
 const { Read, mcp } = tools;          // 解构后少写一级 tools.
-const github = mcp.github;            // server id 带连字符时用 mcp['gitlab-engine']
+const github = mcp.github;            // server id 带连字符时用 mcp['gitlab-a']
 const [a, b] = await Promise.all([
   Read({ file_path: '/tmp/a.txt' }),                 // 内置工具：裸名
   github.search_repositories({ query: 'mcp' }),      // MCP：mcp.<server>.<tool>

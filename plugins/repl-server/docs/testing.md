@@ -39,7 +39,7 @@ claude -p "Call mcp__repl__run_script with {\"code\":\"return 6*7\"}" \
 claude -p "..." --mcp-config /tmp/repl-e2e-stdio.json --dangerously-skip-permissions
 ```
 
-interactive TUI 冒烟：用 Terminal（或 kimi-cu）运行同一 `claude --mcp-config ...`，确认 `run_script({async:true})` 返回 taskId、`wait_tasks` 收到 completed；输入后需单独按回车。
+interactive TUI 冒烟：用 Terminal（或 computer-use-tool）运行同一 `claude --mcp-config ...`，确认 `run_script({async:true})` 返回 taskId、`wait_tasks` 收到 completed；输入后需单独按回车。
 
 ## automated / manual / external
 

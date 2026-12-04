@@ -8,7 +8,7 @@ import {
   serverItem,
 } from '../src/lib/command-palette.ts';
 
-const server = serverItem({ id: 'hexhub', label: 'HexHub' });
+const server = serverItem({ id: 'dbhub', label: 'DbHub' });
 const items = [...PALETTE_PAGES, server];
 
 test('filterPaletteItems matches labels, hints and kind', () => {
