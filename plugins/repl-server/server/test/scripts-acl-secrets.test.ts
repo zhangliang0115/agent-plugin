@@ -1,4 +1,4 @@
-/** P4 minimal ACL and secret-warning behaviour for the saved-script library. */
+/** Shared script library (no creator check) and secret-warning behaviour for the saved-script library. */
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
@@ -124,112 +124,118 @@ function createDraft(
   );
 }
 
-test('only the owner or an admin may update a script', (t) => {
+test('any client may update a script created by another client', (t) => {
   const f = fixture(t);
-  const saved = createDraft(f, 'owned');
+  const saved = createDraft(f, 'shared');
+  const other = { createdBy: OTHER_IDENTITY.binding as string };
 
-  const ownerUpdate = f.service.save(
-    { createdBy: IDENTITY.binding as string },
-    { scriptId: saved.scriptId, description: 'owner edit' },
-  );
-  assert.equal(ownerUpdate.version, 1);
-  assert.equal(f.service.get(saved.scriptId)?.description, 'owner edit');
+  const metadata = f.service.save(other, { scriptId: saved.scriptId, description: 'edited by other' });
+  assert.equal(metadata.version, 1);
+  assert.equal(f.service.get(saved.scriptId)?.description, 'edited by other');
 
-  const outsider = { createdBy: OTHER_IDENTITY.binding as string };
-  assert.throws(
-    () => f.service.save(outsider, { scriptId: saved.scriptId, description: 'not mine' }),
-    (error: unknown) => errorCodeOf(error) === 'SCRIPT_FORBIDDEN',
-  );
-  assert.throws(
-    () =>
-      f.service.save(outsider, {
-        scriptId: saved.scriptId,
-        baseVersion: 1,
-        code: 'return args.x + 2;',
-        inputSchema: { type: 'object', properties: { x: { type: 'integer' } } },
-      }),
-    (error: unknown) => errorCodeOf(error) === 'SCRIPT_FORBIDDEN',
-  );
-  assert.equal(f.service.get(saved.scriptId)?.description, 'owner edit', 'rejected writes change nothing');
+  const next = f.service.save(other, {
+    scriptId: saved.scriptId,
+    baseVersion: 1,
+    code: 'return args.x + 2;',
+    inputSchema: { type: 'object', properties: { x: { type: 'integer' } } },
+  });
+  assert.equal(next.version, 2);
 
-  const adminUpdate = f.service.save(
-    { createdBy: 'admin', isAdmin: true },
-    { scriptId: saved.scriptId, description: 'admin edit' },
-  );
-  assert.equal(adminUpdate.version, 1);
-  assert.equal(f.service.get(saved.scriptId)?.description, 'admin edit');
-  assert.equal(f.service.get(saved.scriptId)?.createdBy, IDENTITY.binding, 'owner never changes');
+  const admin = f.service.save({ createdBy: 'admin', isAdmin: true }, { scriptId: saved.scriptId, description: 'admin edit' });
+  assert.equal(admin.version, 2);
+  assert.equal(f.service.get(saved.scriptId)?.createdBy, IDENTITY.binding, 'the script creator never changes');
 });
 
-test('draft versions are testable only by owner or admin; active versions are global', (t) => {
+test('any client may test a draft; active versions stay global', (t) => {
   const f = fixture(t);
-  const saved = createDraft(f, 'draft-acl');
+  const saved = createDraft(f, 'draft-shared');
   const input = { scriptId: saved.scriptId, scriptVersion: saved.version, args: { x: 1 } };
 
-  const owner = f.service.resolveExecution(input, {
-    actor: { createdBy: IDENTITY.binding as string },
-  });
-  assert.equal(owner.purpose, 'test');
-
-  assert.throws(
-    () =>
-      f.service.resolveExecution(input, {
-        actor: { createdBy: OTHER_IDENTITY.binding as string },
-      }),
-    (error: unknown) => errorCodeOf(error) === 'SCRIPT_FORBIDDEN',
-  );
-  assert.throws(
-    () => f.service.resolveExecution(input),
-    (error: unknown) => errorCodeOf(error) === 'SCRIPT_FORBIDDEN',
-    'missing actor fails closed',
-  );
-
-  const admin = f.service.resolveExecution(input, {
-    actor: { createdBy: 'admin', isAdmin: true },
-  });
-  assert.equal(admin.purpose, 'test');
+  for (const actor of [
+    { createdBy: IDENTITY.binding as string },
+    { createdBy: OTHER_IDENTITY.binding as string },
+    { createdBy: 'admin', isAdmin: true },
+  ]) {
+    assert.equal(f.service.resolveExecution(input, { actor }).purpose, 'test');
+  }
+  assert.equal(f.service.resolveExecution(input).purpose, 'test', 'no actor is needed to test a draft');
 
   f.service.activate(saved.scriptId, saved.version, 'run_verified', {
-    createdBy: IDENTITY.binding as string,
+    createdBy: OTHER_IDENTITY.binding as string,
   });
-  const outsider = f.service.resolveExecution(
+  const active = f.service.resolveExecution(
     { scriptId: saved.scriptId, args: { x: 2 } },
-    { actor: { createdBy: OTHER_IDENTITY.binding as string } },
+    { actor: { createdBy: IDENTITY.binding as string } },
   );
-  assert.equal(outsider.purpose, 'run', 'the active version is executable by every agent');
+  assert.equal(active.purpose, 'run');
 });
 
-test('run_script returns SCRIPT_FORBIDDEN when another agent tests a draft', async (t) => {
-  const ownerFixture = fixture(t);
-  const saved = createDraft(ownerFixture, 'tool-acl');
+test('run_script lets another client test a draft by id and by name', async (t) => {
+  const creatorFixture = fixture(t);
+  const saved = createDraft(creatorFixture, 'tool-shared');
 
-  const outsiderFixture = fixture(
-    t,
-    { ...OTHER_IDENTITY },
-  );
-  outsiderFixture.ctx.scripts = ownerFixture.service;
-  const result = (await callTool(
+  const otherFixture = fixture(t, { ...OTHER_IDENTITY });
+  otherFixture.ctx.scripts = creatorFixture.service;
+  const byId = (await callTool(
     'run_script',
     { scriptId: saved.scriptId, scriptVersion: saved.version, args: { x: 1 } },
-    outsiderFixture.ctx,
+    otherFixture.ctx,
   )) as CallToolResult;
-  assert.equal(result.isError, true);
-  assert.match(resultText(result), /SCRIPT_FORBIDDEN/);
+  assert.equal(byId.isError, false);
 
   const byName = (await callTool(
     'run_script',
-    { scriptName: 'tool-acl', scriptVersion: saved.version, args: { x: 1 } },
-    outsiderFixture.ctx,
+    { scriptName: 'tool-shared', scriptVersion: saved.version, args: { x: 1 } },
+    otherFixture.ctx,
   )) as CallToolResult;
-  assert.equal(byName.isError, true);
-  assert.match(resultText(byName), /SCRIPT_FORBIDDEN/, 'resolving by name does not bypass the draft ACL');
+  assert.equal(byName.isError, false);
+});
 
-  const ownerResult = (await callTool(
-    'run_script',
-    { scriptId: saved.scriptId, scriptVersion: saved.version, args: { x: 1 } },
-    ownerFixture.ctx,
+test('another client can save, test and activate a script; versions record who saved them', async (t) => {
+  const f = fixture(t);
+  const saved = createDraft(f, 'shared-lifecycle');
+  f.service.activate(saved.scriptId, saved.version, 'run_v1', { createdBy: IDENTITY.binding as string });
+
+  // The other client saves version 2 through the tool, as an agent would.
+  const otherFixture = fixture(t, { ...OTHER_IDENTITY });
+  otherFixture.ctx.scripts = f.service;
+  const saveResult = (await callTool(
+    'save_script',
+    {
+      scriptName: 'shared-lifecycle',
+      baseVersion: 1,
+      code: 'return args.x + 10;',
+      inputSchema: { type: 'object', properties: { x: { type: 'integer' } }, required: ['x'] },
+    },
+    otherFixture.ctx,
   )) as CallToolResult;
-  assert.equal(ownerResult.isError, false, 'the owner can still test its draft');
+  assert.equal(saveResult.isError, false);
+  assert.equal(otherFixture.audits.at(-1)?.['event'], 'script_saved');
+  assert.equal(otherFixture.audits.at(-1)?.['ok'], true);
+
+  // The other client tests the draft it saved, then activates it.
+  const testRun = (await callTool(
+    'run_script',
+    { scriptName: 'shared-lifecycle', scriptVersion: 2, args: { x: 1 }, activateOnSuccess: true },
+    otherFixture.ctx,
+  )) as CallToolResult;
+  assert.equal(testRun.isError, false);
+  f.service.activate(saved.scriptId, 2, 'run_v2', { createdBy: OTHER_IDENTITY.binding as string });
+  assert.equal(f.service.version(saved.scriptId, 2).status, 'active');
+  assert.equal(f.service.version(saved.scriptId, 1).status, 'superseded');
+
+  // Attribution stays distinguishable: the script keeps its creator, each version its saver.
+  assert.equal(f.service.get(saved.scriptId)?.createdBy, IDENTITY.binding);
+  assert.equal(f.service.version(saved.scriptId, 1).createdBy, IDENTITY.binding);
+  assert.equal(f.service.version(saved.scriptId, 2).createdBy, OTHER_IDENTITY.binding);
+
+  // A further version by the other client is attributed to it as well.
+  const third = f.service.save(
+    { createdBy: OTHER_IDENTITY.binding as string },
+    { scriptId: saved.scriptId, baseVersion: 2, code: 'return args.x;', inputSchema: { type: 'object', properties: { x: { type: 'integer' } } } },
+  );
+  assert.equal(third.version, 3);
+  assert.equal(f.service.version(saved.scriptId, 3).createdBy, OTHER_IDENTITY.binding);
 });
 
 test('save and save_script report secret warnings without blocking or rewriting code', async (t) => {
@@ -306,19 +312,12 @@ test('save and save_script report secret warnings without blocking or rewriting 
   assert.deepEqual(audit?.['warnings'], payload.warnings);
 });
 
-test('an admin activation needs the actor; non-admins only activate their own script', (t) => {
+test('any client may activate a draft created by another client', (t) => {
   const f = fixture(t);
-  const saved = createDraft(f, 'activate-acl');
-  assert.throws(
-    () =>
-      f.service.activate(saved.scriptId, saved.version, 'run_x', {
-        createdBy: OTHER_IDENTITY.binding as string,
-      }),
-    (error: unknown) => errorCodeOf(error) === 'SCRIPT_FORBIDDEN',
-  );
+  const saved = createDraft(f, 'activate-shared');
   f.service.activate(saved.scriptId, saved.version, 'run_x', {
-    createdBy: 'admin',
-    isAdmin: true,
+    createdBy: OTHER_IDENTITY.binding as string,
   });
   assert.equal(f.service.version(saved.scriptId, saved.version).status, 'active');
+  assert.equal(f.service.get(saved.scriptId)?.createdBy, IDENTITY.binding);
 });

@@ -975,15 +975,14 @@ test('save_script updates by scriptName and returns scriptName without scriptId'
       inputSchema: { type: 'object', properties: {} },
     },
   );
-  const forbidden = (await callTool(
+  const foreignUpdate = (await callTool(
     'save_script',
-    { scriptName: 'owned-elsewhere', description: 'x' },
+    { scriptName: 'owned-elsewhere', description: 'edited by another client' },
     f.ctx,
   )) as CallToolResult;
-  assert.equal(forbidden.isError, true);
-  assert.match(resultText(forbidden), /SCRIPT_FORBIDDEN/);
-  assert.match(resultText(forbidden), /owned-elsewhere/);
-  assert.doesNotMatch(resultText(forbidden), new RegExp(foreign.scriptId));
+  assert.equal(foreignUpdate.isError, false, 'a script created by another client can be updated');
+  assert.equal(f.service.get(foreign.scriptId)?.description, 'edited by another client');
+  assert.equal(f.service.get(foreign.scriptId)?.createdBy, 'someone-else', 'created_by never changes');
 
   const both = (await callTool(
     'save_script',

@@ -75,8 +75,7 @@ export type ScriptErrorCode =
   | 'SCRIPT_CANDIDATE_ALREADY_REVIEWED'
   | 'SCRIPT_CANDIDATE_INCOMPLETE'
   | 'SCRIPT_INPUT_SCHEMA_INVALID'
-  | 'SCRIPT_NOT_ACTIVE'
-  | 'SCRIPT_FORBIDDEN';
+  | 'SCRIPT_NOT_ACTIVE';
 
 /** Tool- and admin-facing failure with one of the codes fixed in design 10 §7.5. */
 export class ScriptError extends Error {
@@ -116,7 +115,7 @@ export interface ArchiveRunOptions {
   durationMs: number;
   toolsUsed: string[];
   purpose: 'run' | 'test';
-  /** Owner/admin identity used for the conditional activation below. */
+  /** Operator identity of the settling run; carried for attribution, not checked for permission. */
   actor?: ScriptActor;
   /** Set by `run_script` when the test asked to activate its draft on success. */
   activateOnSuccess?: boolean;
@@ -125,8 +124,8 @@ export interface ArchiveRunOptions {
 /** Outcome of one archive write; activation is conditional, so skip reasons travel back. */
 export interface ArchiveRunResult {
   activated: boolean;
-  /** Why activation was skipped: version/script state, a missing row, or ACL. */
-  activationSkipped?: VersionStatus | ScriptStatus | 'missing' | 'forbidden';
+  /** Why activation was skipped: version/script state or a missing row. */
+  activationSkipped?: VersionStatus | ScriptStatus | 'missing';
 }
 
 export interface SaveScriptInput {
@@ -539,18 +538,6 @@ export interface ScriptServiceOptions {
   now?: () => number;
 }
 
-/** Minimal ACL from design 10 §8: owner or admin, nothing finer. */
-function canManageScript(actor: ScriptActor, script: Pick<ScriptRecord, 'createdBy'>): boolean {
-  return actor.isAdmin === true || (script.createdBy !== '' && script.createdBy === actor.createdBy);
-}
-
-function forbidden(scriptId: string): ScriptError {
-  return new ScriptError(
-    'SCRIPT_FORBIDDEN',
-    `script ${scriptId} can only be managed by its owner or an admin`,
-  );
-}
-
 export class ScriptService {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
@@ -614,11 +601,6 @@ export class ScriptService {
       if (target === null) return { activated: false, activationSkipped: 'missing' };
       if (target.status !== 'draft') {
         return { activated: false, activationSkipped: target.status };
-      }
-      // Activation is a management action: the settling run's actor must own the
-      // script or be an admin, otherwise the run still archives as successful.
-      if (input.actor === undefined || !canManageScript(input.actor, script)) {
-        return { activated: false, activationSkipped: 'forbidden' };
       }
       activateScriptVersion(this.db, activation.scriptId, activation.version, input.runId);
       return { activated: true };
@@ -775,7 +757,6 @@ export class ScriptService {
     const scriptId = input.scriptId as string;
     const script = getScript(this.db, scriptId);
     if (script === null) throw new ScriptError('SCRIPT_NOT_FOUND', `script ${scriptId} was not found`);
-    if (!canManageScript(actor, script)) throw forbidden(scriptId);
 
     const metadata: ScriptPatch = {};
     if (input.name !== undefined) metadata.name = trimText(input.name, 'name', SCRIPT_NAME_MAX);
@@ -1031,8 +1012,8 @@ export class ScriptService {
   /**
    * Resolves a saved script for `run_script`: lifecycle, version and argument
    * checks, then produces the exact code the sandbox runs. Scripts are global;
-   * the call's workspace only selects the execution session. Draft versions are
-   * testable only by their owner or an admin; active versions are global.
+   * the call's workspace only selects the execution session. Any caller may test
+   * a draft version; active versions are global.
    */
   resolveExecution(
     input: {
@@ -1061,13 +1042,6 @@ export class ScriptService {
     if (version.status === 'archived') {
       throw new ScriptError('SCRIPT_ARCHIVED', `script ${input.scriptId} version ${versionNumber} is archived`);
     }
-    // A draft is not a public contract yet: only its owner or an admin may run it.
-    if (
-      version.status === 'draft'
-      && (options.actor === undefined || !canManageScript(options.actor, script))
-    ) {
-      throw forbidden(input.scriptId);
-    }
 
     let args: Record<string, unknown> = {};
     if (version.mode === 'exact') {
@@ -1091,7 +1065,6 @@ export class ScriptService {
   activate(scriptId: string, version: number, runId: string | null, actor: SaveScriptActor): void {
     const script = getScript(this.db, scriptId);
     if (script === null) throw new ScriptError('SCRIPT_NOT_FOUND', `script ${scriptId} was not found`);
-    if (!canManageScript(actor, script)) throw forbidden(scriptId);
     const target = getScriptVersion(this.db, scriptId, version);
     if (target === null) {
       throw new ScriptError('SCRIPT_VERSION_NOT_FOUND', `script ${scriptId} has no version ${version}`);
@@ -1313,8 +1286,6 @@ export function scriptErrorStatus(code: ScriptErrorCode): number {
     case 'SCRIPT_CODE_INVALID':
     case 'SCRIPT_CANDIDATE_INCOMPLETE':
       return 422;
-    case 'SCRIPT_FORBIDDEN':
-      return 403;
     case 'INVALID_ARGUMENT':
       return 400;
     default:

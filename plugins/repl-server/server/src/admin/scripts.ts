@@ -46,7 +46,7 @@ const ADMIN_IDENTITY: RequestIdentity = {
   mcp: 'admin',
 };
 
-/** The admin surface is always the owner/admin side of the minimal ACL. */
+/** Admin-surface operations are attributed to `admin`. */
 const ADMIN_ACTOR = { createdBy: 'admin', isAdmin: true } as const;
 
 interface ScriptCursor {

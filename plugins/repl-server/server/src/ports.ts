@@ -41,11 +41,11 @@ export interface RequestIdentity {
   exec?: string;
 }
 
-/** Script owner identity; `isAdmin` may manage every script (design 10 §8, §11). */
+/** Identity that saves a script version; recorded as `created_by`, never used for permission checks. */
 export interface ScriptActor {
   /** Binding id or MCP session id; stored as `created_by`. */
   createdBy: string;
-  /** Admin management ignores the owner check. */
+  /** Marks the admin surface; attribution only. */
   isAdmin?: boolean;
 }
 
@@ -71,7 +71,7 @@ export interface ScriptRequest {
   args?: Record<string, unknown>;
   /** `test` marks a draft-version execution; it does not count as a real use. */
   purpose?: 'run' | 'test';
-  /** Owner/admin identity; the settle-time activation checks it before activating. */
+  /** Operator identity of this run; attribution only, not a permission check. */
   actor?: ScriptActor;
   /** Activates the draft version when this eval settles successfully (sync or async). */
   activateOnSuccess?: boolean;

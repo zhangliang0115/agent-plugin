@@ -257,7 +257,7 @@ test('a script disabled during its test does not get resurrected by activation',
   assert.deepEqual(h.archiveResults, [{ activated: false, activationSkipped: 'disabled' }]);
 });
 
-test('a non-owner test settles successfully but never activates the draft', async (t) => {
+test('a test run by another client activates a draft created by someone else', async (t) => {
   const h = harness(t);
   const saved = createDraft(h);
   const resolved = resolve(h, saved);
@@ -266,14 +266,14 @@ test('a non-owner test settles successfully but never activates the draft', asyn
   const outcome = await h.gateway.runScript(
     requestOf(resolved, { actor: outsider, identity: { ...IDENTITY, binding: 'cb_other', mcp: 'mcp_other' } }),
   );
-  assert.equal(outcome.isError, false, 'the execution itself is not an authorization failure');
-  assert.deepEqual(h.archiveResults, [{ activated: false, activationSkipped: 'forbidden' }]);
-  assert.equal(h.service.version(saved.scriptId, 1).status, 'draft');
-  assert.equal(h.service.get(saved.scriptId)?.status, 'draft');
-  assert.equal(h.service.getRun(outcome.runId as string)?.ok, true, 'the run is still archived as successful');
+  assert.equal(outcome.isError, false);
+  assert.deepEqual(h.archiveResults, [{ activated: true }]);
+  assert.equal(h.service.version(saved.scriptId, 1).status, 'active');
+  assert.equal(h.service.get(saved.scriptId)?.createdBy, 'tester', 'the creator is unchanged');
+  assert.equal(h.service.getRun(outcome.runId as string)?.ok, true);
 });
 
-test('an admin-run test may activate a draft owned by someone else', async (t) => {
+test('an admin-run test may activate a draft created by someone else', async (t) => {
   const h = harness(t);
   const saved = createDraft(h);
   const resolved = resolve(h, saved);

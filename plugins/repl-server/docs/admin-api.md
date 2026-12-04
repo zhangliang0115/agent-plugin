@@ -548,7 +548,7 @@ type ReportCursor = { v: 1; ca: string; id: string };
 | `SCRIPT_NAME_CONFLICT` / `SCRIPT_MODE_CONFLICT` / `SCRIPT_VERSION_CONFLICT` | 409 | 脚本库写端点 |
 | `SCRIPT_VERSION_NOT_DRAFT` / `SCRIPT_DISABLED` / `SCRIPT_ARCHIVED` / `SCRIPT_NOT_ACTIVE` / `SCRIPT_RUN_NOT_SUCCESSFUL` | 409 | 脚本库生命周期 |
 | `SCRIPT_ARGS_INVALID` / `SCRIPT_INPUT_SCHEMA_INVALID` / `SCRIPT_CODE_INVALID` | 422 | 脚本库写端点 |
-| `SCRIPT_FORBIDDEN` | 403 | 非 owner 修改脚本，或非 owner/admin 测试 draft（管理端请求视为 admin，不触发） |
+| `SCRIPT_FORBIDDEN` | 403 | 已弃用：0.10.0 起不再返回；此前表示非创建人修改脚本或测试 draft |
 | `SCRIPT_CANDIDATE_NOT_FOUND` | 404 | 候选审核端点 |
 | `SCRIPT_CANDIDATE_ALREADY_REVIEWED` | 409 | 候选已接受或已拒绝 |
 | `SCRIPT_CANDIDATE_INCOMPLETE` | 422 | 候选没有建议名称/描述，accept 请求体也未补齐 |
@@ -559,7 +559,7 @@ type ReportCursor = { v: 1; ca: string; id: string };
 
 ## 10. 脚本库端点
 
-脚本库是全局命名空间：`scripts` 没有 workspace 字段，名称全局唯一；`script_runs.workspace` 只记录执行上下文。最小 ACL 以 `scripts.created_by` 为 owner：agent 只能修改/激活/归档自己创建的脚本，admin 管理全部；所有 agent 可搜索和执行 active 脚本，draft 测试限 owner/admin。管理端请求一律视为 admin，不做 owner 限制。保存与版本响应带密钥扫描 `warnings`（只告警，不阻断、不改写代码）：`{ field, kind, severity, count }`，不含匹配原文。`save_script` 成功与失败都会写 `script_saved` 审计事件（`ok`、`scriptId`、`version`、`mode`、`name`、`sourceRunId`、`error`；成功事件带 `warnings`）。
+脚本库是全局命名空间：`scripts` 没有 workspace 字段，名称全局唯一；`script_runs.workspace` 只记录执行上下文。没有按创建人的权限限制：任何 agent 都可以更新、激活、测试 draft 任何脚本，不再要求是创建人；`scripts.created_by` 只记录创建人，`script_versions.created_by` 记录保存该版本的客户端，用于追溯。管理端请求归属 `admin`，同样不受限制。保存与版本响应带密钥扫描 `warnings`（只告警，不阻断、不改写代码）：`{ field, kind, severity, count }`，不含匹配原文。`save_script` 成功与失败都会写 `script_saved` 审计事件（`ok`、`scriptId`、`version`、`mode`、`name`、`sourceRunId`、`error`；成功事件带 `warnings`）。
 
 #### `GET /admin/api/scripts`
 

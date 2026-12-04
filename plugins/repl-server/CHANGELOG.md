@@ -1,5 +1,12 @@
 # 变更记录
 
+## 0.10.0（2026-12-04）
+### 变更（行为变更，放宽权限）
+- 脚本库不再按创建人限制：任何客户端都可以更新（`save_script` 带 `scriptName`）、激活（含 `activateOnSuccess`）、测试 draft 任何脚本。此前其他客户端保存他人创建脚本的新版本会得到 `SCRIPT_FORBIDDEN`，造成多会话维护同一批脚本时被阻塞。
+- `scripts.created_by` 仍记录创建人且不变，`script_versions.created_by` 记录保存各版本的客户端，保存与激活的追溯方式不变。
+- 错误码 `SCRIPT_FORBIDDEN` 已弃用，服务端不再返回；文档保留该码，供客户端兼容旧版本服务。`activationSkipped: "forbidden"` 同时移除。
+- 未改动：`wait_tasks` 等任务按所属客户端隔离、工具可见性、密钥扫描、workspace 配额。
+
 ## 0.9.0（2026-12-03）
 ### 新增
 - 管理端请求记录新增「执行方式」列：响应的 `resultType` 为 `task`、以及 `tasks/get` / `tasks/cancel` 显示「异步」，`complete` 显示「同步」，缺失显示 `—`。
