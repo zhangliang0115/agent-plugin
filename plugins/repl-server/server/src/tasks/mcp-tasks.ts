@@ -26,7 +26,11 @@ export const TASK_TIMEOUT_THRESHOLD_MS = 30_000;
 
 export type TaskStatus = TaskSnapshot['status'];
 
-/** Task ownership: a bound client's binding id, otherwise this transport session. */
+/**
+ * Task ownership: a bound client's binding id; otherwise the request scope, which is the
+ * legacy transport-session id or, for a modern request, the derived client key
+ * (`clientKeyFor` in `auth/identity.ts`).
+ */
 export function ownerOf(identity: RequestIdentity): string {
   return identity.binding ?? identity.mcp;
 }
@@ -127,8 +131,9 @@ export interface McpTaskStoreOptions {
 /**
  * Process-level index from the client-visible `mcpTaskId` to the core-owned `evalTaskId`.
  * Core keeps the results; this store keeps only the mapping and its TTL. A binding may see its
- * tasks from a reconnected transport session; an unbound client is limited to the MCP session
- * that created them, which the owner check enforces.
+ * tasks from a reconnected transport session; an unbound legacy client is limited to the MCP
+ * session that created them, and an unbound modern client to its client key (same credential
+ * and client name). The owner check enforces both.
  */
 export class McpTaskStore {
   private readonly byId = new Map<string, McpTaskRecord>();
@@ -194,8 +199,9 @@ export class McpTaskStore {
   }
 
   /**
-   * Drops every task owned by one owner: a binding id, or a transport id for
-   * unbound clients. Tasks of other owners stay resolvable.
+   * Drops every task owned by one owner: a binding id, or a legacy transport id
+   * for unbound clients (modern client keys only expire by TTL). Tasks of other
+   * owners stay resolvable.
    */
   clearOwner(owner: string): number {
     let removed = 0;

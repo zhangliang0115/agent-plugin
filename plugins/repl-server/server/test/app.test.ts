@@ -110,12 +110,190 @@ test('health reports ok', async (t) => {
   assert.equal(((await response.json()) as { ok: boolean }).ok, true);
 });
 
-test('a request without a session header opens an implicit session', async (t) => {
-  const { server, base } = await listen();
+const INITIALIZE = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'legacy', version: '1' } },
+};
+
+test('a modern request without a session header gets no session header and opens no transport session', async (t) => {
+  const sessions = new TransportSessionRegistry();
+  const { server, base } = await listen({ sessions });
   t.after(() => server.close());
-  const response = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+
+  const discover = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
+  assert.equal(discover.status, 200);
+  assert.equal(discover.headers.get('mcp-session-id'), null);
+
+  const list = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  assert.equal(list.status, 200);
+  assert.equal(list.headers.get('mcp-session-id'), null);
+  assert.deepEqual(await list.json(), { jsonrpc: '2.0', id: 2, result: { tools: [] } });
+
+  // A notification answers 202, also without a session header.
+  const note = await rpc(base, { jsonrpc: '2.0', method: 'notifications/cancelled', params: {} });
+  assert.equal(note.status, 202);
+  assert.equal(note.headers.get('mcp-session-id'), null);
+
+  assert.equal(sessions.size, 0);
+});
+
+test('an empty session header counts as absent', async (t) => {
+  const sessions = new TransportSessionRegistry();
+  const { server, base } = await listen({ sessions });
+  t.after(() => server.close());
+  const response = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, '');
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('mcp-session-id') ?? '', /^mcp_[0-9a-f]{32}$/);
+  assert.equal(response.headers.get('mcp-session-id'), null);
+  assert.equal(sessions.size, 0);
+});
+
+test('legacy initialize opens an implicit session and later requests reuse it', async (t) => {
+  const sessions = new TransportSessionRegistry();
+  const { server, base } = await listen({ sessions });
+  t.after(() => server.close());
+
+  const init = await rpc(base, INITIALIZE);
+  assert.equal(init.status, 200);
+  const session = init.headers.get('mcp-session-id') ?? '';
+  assert.match(session, /^mcp_[0-9a-f]{32}$/);
+  assert.equal(sessions.list()[0]?.mode, 'legacy');
+
+  const list = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session);
+  assert.equal(list.status, 200);
+  assert.equal(list.headers.get('mcp-session-id'), session);
+
+  const note = await rpc(base, { jsonrpc: '2.0', method: 'notifications/initialized' }, session);
+  assert.equal(note.status, 202);
+  assert.equal(note.headers.get('mcp-session-id'), session);
+  assert.equal(sessions.size, 1);
+});
+
+test('unbound modern requests share an owner key derived from the credential and client name', async (t) => {
+  const { server, base } = await listen({
+    identity: { mode: 'loose', globalToken: 'global-secret', bindings: { findByTokenHash: async () => null } },
+  });
+  t.after(() => server.close());
+
+  const call = async (id: number, clientName: string, headers: Record<string, string> = {}) => {
+    const response = await rpc(
+      base,
+      {
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: {
+          name: 'run_script',
+          arguments: {},
+          _meta: { 'io.modelcontextprotocol/clientInfo': { name: clientName, version: String(id) } },
+        },
+      },
+      undefined,
+      headers,
+    );
+    assert.equal(response.headers.get('mcp-session-id'), null);
+    return ((await response.json()) as { result: { mcp: string; binding: string | null } }).result;
+  };
+
+  const first = await call(1, 'claude-code');
+  const second = await call(2, 'claude-code');
+  assert.match(first.mcp, /^ck_[0-9a-f]{32}$/);
+  assert.equal(second.mcp, first.mcp);
+  assert.equal(first.binding, null);
+
+  assert.notEqual((await call(3, 'kiro')).mcp, first.mcp);
+  const global = await call(4, 'claude-code', { authorization: 'Bearer global-secret' });
+  assert.notEqual(global.mcp, first.mcp);
+  assert.ok(!global.mcp.includes('global-secret'));
+});
+
+test('an unbound modern task created by one request resolves from the next', async (t) => {
+  let next = 0;
+  const tasks = new McpTaskStore({ idFactory: () => `t_${(next += 1)}` });
+  const taskDispatcher = new JsonRpcDispatcher<McpContext>();
+  taskDispatcher.register('tools/call', (_params, context) =>
+    context.tasks.create(ownerOf(context.identity), 'ev_1'),
+  );
+  taskDispatcher.register('tasks/get', (params, context) =>
+    context.tasks.resolve(ownerOf(context.identity), String((params as { taskId?: unknown }).taskId)),
+  );
+  const { server, base } = await listen({ tasks, dispatcher: taskDispatcher });
+  t.after(() => server.close());
+
+  const meta = { 'io.modelcontextprotocol/clientInfo': { name: 'claude-code', version: '2.1.327' } };
+  const created = await rpc(base, {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'run_script', arguments: {}, _meta: meta },
+  });
+  const taskId = ((await created.json()) as { result: { taskId: string } }).result.taskId;
+
+  const polled = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tasks/get', params: { taskId, _meta: meta } });
+  const body = (await polled.json()) as { result?: { evalTaskId: string }; error?: unknown };
+  assert.equal(body.error, undefined);
+  assert.equal(body.result?.evalTaskId, 'ev_1');
+
+  // Another unbound client name is a different owner and cannot see the task.
+  const foreign = await rpc(base, {
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tasks/get',
+    params: { taskId, _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'other' } } },
+  });
+  assert.ok(((await foreign.json()) as { error?: unknown }).error !== undefined);
+});
+
+test('a bound modern request keeps the binding as owner', async (t) => {
+  const { server, base } = await listen({
+    identity: { mode: 'loose', bindings: { findByTokenHash: async () => ({ id: 'cb_bound' }) } },
+  });
+  t.after(() => server.close());
+  const response = await rpc(
+    base,
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'run_script', arguments: {} } },
+    undefined,
+    { authorization: 'Bearer client-token' },
+  );
+  assert.equal(response.headers.get('mcp-session-id'), null);
+  const identity = ((await response.json()) as { result: Parameters<typeof ownerOf>[0] }).result;
+  assert.equal(ownerOf(identity), 'cb_bound');
+  assert.match(identity.mcp, /^ck_[0-9a-f]{32}$/);
+});
+
+test('the protocol version is accepted from the MCP-Protocol-Version header or from _meta', async (t) => {
+  const realDispatcher = createMethodTable<McpContext>({ toolsList: () => ({ tools: [] }) });
+  const { server, base } = await listen({ dispatcher: realDispatcher });
+  t.after(() => server.close());
+
+  const viaHeader = await rpc(
+    base,
+    { jsonrpc: '2.0', id: 1, method: 'server/discover' },
+    undefined,
+    { 'mcp-protocol-version': '2026-07-28' },
+  );
+  const headerBody = (await viaHeader.json()) as { result?: { supportedVersions: string[] } };
+  assert.deepEqual(headerBody.result?.supportedVersions, ['2026-07-28']);
+  assert.equal(viaHeader.headers.get('mcp-session-id'), null);
+
+  const viaMeta = await rpc(base, {
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'server/discover',
+    params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } },
+  });
+  const metaBody = (await viaMeta.json()) as { result?: { supportedVersions: string[] } };
+  assert.deepEqual(metaBody.result?.supportedVersions, ['2026-07-28']);
+
+  const listed = await rpc(
+    base,
+    { jsonrpc: '2.0', id: 3, method: 'tools/list' },
+    undefined,
+    { 'mcp-protocol-version': '2026-07-28' },
+  );
+  assert.equal(listed.status, 200);
+  assert.equal(listed.headers.get('mcp-session-id'), null);
 });
 
 test('_meta clientInfo is split into clientName and clientVersion on the identity', async (t) => {
@@ -207,13 +385,13 @@ test('an unknown session header is rejected', async (t) => {
   assert.equal(response.status, 404);
 });
 
-test('discover opens a session and later requests reuse it', async (t) => {
+test('a legacy session keeps serving later requests with the same id', async (t) => {
   const { server, base } = await listen();
   t.after(() => server.close());
 
-  const discover = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
-  assert.equal(discover.status, 200);
-  const session = discover.headers.get('mcp-session-id');
+  const init = await rpc(base, INITIALIZE);
+  assert.equal(init.status, 200);
+  const session = init.headers.get('mcp-session-id');
   assert.match(session ?? '', /^mcp_[0-9a-f]{32}$/);
 
   const list = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session ?? '');
@@ -235,8 +413,9 @@ test('an unknown token is rejected even in loose mode', async (t) => {
 test('DELETE closes the session and a later request 404s', async (t) => {
   const { server, base } = await listen();
   t.after(() => server.close());
-  const discover = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
-  const session = discover.headers.get('mcp-session-id') ?? '';
+  const init = await rpc(base, INITIALIZE);
+  const session = init.headers.get('mcp-session-id') ?? '';
+  assert.match(session, /^mcp_/);
   const deleted = await fetch(`${base}/mcp`, { method: 'DELETE', headers: { 'mcp-session-id': session } });
   assert.equal(deleted.status, 204);
   const afterDelete = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session);
@@ -305,8 +484,9 @@ test('DELETE /mcp destroys the transport scope', async (t) => {
   const { server, base } = await listen({ gateway: scopedGateway });
   t.after(() => server.close());
 
-  const discover = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
-  const session = discover.headers.get('mcp-session-id') ?? '';
+  const init = await rpc(base, INITIALIZE);
+  const session = init.headers.get('mcp-session-id') ?? '';
+  assert.match(session, /^mcp_/);
   const deleted = await fetch(`${base}/mcp`, {
     method: 'DELETE',
     headers: { 'mcp-session-id': session },
@@ -333,8 +513,9 @@ test('idle transport expiry runs the same transport cascade', async (t) => {
   });
   t.after(() => server.close());
 
-  const discover = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
-  const session = discover.headers.get('mcp-session-id') ?? '';
+  const init = await rpc(base, INITIALIZE);
+  const session = init.headers.get('mcp-session-id') ?? '';
+  assert.match(session, /^mcp_/);
   await new Promise((resolve) => setTimeout(resolve, 30));
 
   const expired = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session);
@@ -346,7 +527,7 @@ test('DELETE /mcp keeps tasks owned by a binding', async (t) => {
   let next = 0;
   const tasks = new McpTaskStore({ idFactory: () => `t_${(next += 1)}` });
   const boundDispatcher = new JsonRpcDispatcher<McpContext>();
-  boundDispatcher.register('server/discover', () => ({ resultType: 'complete', supportedVersions: ['2026-07-28'] }));
+  boundDispatcher.register('initialize', () => ({ protocolVersion: '2025-11-25', capabilities: { tools: {} } }));
   boundDispatcher.register('tools/call', (_params, context) =>
     context.tasks.create(ownerOf(context.identity), `ev_${context.identity.mcp}`),
   );
@@ -363,13 +544,16 @@ test('DELETE /mcp keeps tasks owned by a binding', async (t) => {
     id: number,
     headers: Record<string, string> = auth,
   ): Promise<{ session: string; taskId: string }> => {
+    // Each task comes from its own legacy transport session.
+    const init = await rpc(base, INITIALIZE, undefined, headers);
+    const session = init.headers.get('mcp-session-id') ?? '';
+    assert.match(session, /^mcp_/);
     const response = await rpc(
       base,
       { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'run_script', arguments: {} } },
-      undefined,
+      session,
       headers,
     );
-    const session = response.headers.get('mcp-session-id') ?? '';
     const body = (await response.json()) as { result: { taskId: string } };
     return { session, taskId: body.result.taskId };
   };

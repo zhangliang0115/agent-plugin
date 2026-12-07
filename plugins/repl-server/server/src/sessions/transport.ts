@@ -6,7 +6,11 @@ import { systemClock, type Clock } from '../ports.ts';
 /** Idle TTL from protocol.md §8: a transport session dies 60 minutes after its last request. */
 export const TRANSPORT_IDLE_MS = 60 * 60_000;
 
-/** The first request of a session fixes it to the modern (`server/discover`) or legacy (`initialize`) flow. */
+/**
+ * Flow a session belongs to. `/mcp` only creates `legacy` sessions (from `initialize`);
+ * modern requests carry no `Mcp-Session-Id` and never get a record. `modern` stays in the
+ * type so the registry can still be driven directly.
+ */
 export type TransportMode = 'modern' | 'legacy';
 
 export type TransportCloseReason = 'delete' | 'idle';

@@ -208,26 +208,21 @@ interface ReportProblemOutcome {
   body: Record<string, unknown>;
 }
 
-/** Real `/mcp` round trip: discover a session, then call `report_problem`. */
+/** Real modern `/mcp` round trip: discover, then call `report_problem`; no session header. */
 async function reportProblem(
   base: string,
   args: Record<string, unknown>,
 ): Promise<ReportProblemOutcome> {
   const discover = await mcpPost(base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
   assert.equal(discover.status, 200);
-  const session = discover.headers.get('mcp-session-id');
-  assert.ok(session !== null && session !== '');
+  assert.equal(discover.headers.get('mcp-session-id'), null);
 
-  const call = await mcpPost(
-    base,
-    {
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/call',
-      params: { name: 'report_problem', arguments: args },
-    },
-    session,
-  );
+  const call = await mcpPost(base, {
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'report_problem', arguments: args },
+  });
   const callText = await call.text();
   assert.equal(call.status, 200, callText);
   const payload = JSON.parse(callText) as {

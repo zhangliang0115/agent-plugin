@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  clientKeyFor,
   resolveIdentity,
   toRequestIdentity,
   type ClientBinding,
@@ -546,4 +547,53 @@ test('identity: an unbound OAuth token still passes strict mode', async () => {
     assert.equal(outcome.identity, 'unbound');
     assert.equal(outcome.reason, 'oauth_token');
   }
+});
+
+// --- derived client key (modern requests carry no Mcp-Session-Id) -----------
+
+test('identity: clientKeyFor is stable per credential and client name and never embeds the token', async () => {
+  const store = createBindingStore();
+  store.rows.push({ id: 'cb_1', tokenHash: sha256Hex(CLIENT_TOKEN) });
+  const config = {
+    mode: 'loose' as const,
+    globalToken: GLOBAL_TOKEN,
+    bindings: store.lookup,
+    oauth: {
+      inspect: (token: string) =>
+        token.startsWith('at_') ? { clientId: 'oauth-client', bindingId: null } : undefined,
+    },
+  };
+  const key = async (authorization: string | null, clientName: string): Promise<string> =>
+    clientKeyFor(assertAllowed(await resolveIdentity({ authorization, clientName }, config)));
+
+  const anonymous = await key(null, 'claude-code');
+  assert.match(anonymous, /^ck_[0-9a-f]{32}$/);
+  assert.equal(await key(null, 'claude-code'), anonymous, 'same credential and name, same key');
+  assert.notEqual(await key(null, 'kiro'), anonymous, 'client name separates unbound clients');
+
+  const global = await key(`Bearer ${GLOBAL_TOKEN}`, 'claude-code');
+  assert.notEqual(global, anonymous, 'the global token is a different credential than none');
+  assert.ok(!global.includes(GLOBAL_TOKEN));
+  assert.ok(!global.includes(sha256Hex(GLOBAL_TOKEN).slice(0, 32)));
+
+  // A refreshed OAuth access token keeps the client id, so the key survives the refresh.
+  const oauthFirst = await key('Bearer at_first', 'claude-code');
+  assert.equal(await key('Bearer at_refreshed', 'claude-code'), oauthFirst);
+  assert.notEqual(oauthFirst, global);
+  assert.notEqual(oauthFirst, anonymous);
+
+  const bound = await key(`Bearer ${CLIENT_TOKEN}`, 'claude-code');
+  assert.notEqual(bound, anonymous);
+  assert.ok(!bound.includes(sha256Hex(CLIENT_TOKEN).slice(0, 32)));
+});
+
+test('identity: clientKeyFor ignores clientVersion so a client upgrade keeps its key', async () => {
+  const config = { mode: 'loose' as const, bindings: { findByTokenHash: async () => null } };
+  const before = assertAllowed(
+    await resolveIdentity({ clientName: 'claude-code', clientVersion: '2.1.327' }, config),
+  );
+  const after = assertAllowed(
+    await resolveIdentity({ clientName: 'claude-code', clientVersion: '2.2.0' }, config),
+  );
+  assert.equal(clientKeyFor(before), clientKeyFor(after));
 });

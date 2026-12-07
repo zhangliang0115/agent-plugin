@@ -2,14 +2,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { createLog, type LogFn } from './log.ts';
 import { isAllowedHost, type HostAllowlist } from './auth/tokens.ts';
-import { resolveIdentity, toRequestIdentity, type IdentityConfig } from './auth/identity.ts';
+import { clientKeyFor, resolveIdentity, toRequestIdentity, type IdentityConfig } from './auth/identity.ts';
 import { handleOAuthRoutes } from './auth/oauth-http.ts';
 import type { OAuthStore } from './auth/oauth.ts';
 import { parseClientInfo } from './client-info.ts';
 import type { JsonRpcDispatcher } from './mcp/jsonrpc.ts';
 import type { Catalog, ExecutionGateway, RequestIdentity } from './ports.ts';
 import type { ReportService } from './reports/service.ts';
-import type { TransportSessionRegistry } from './sessions/transport.ts';
+import type { TransportSession, TransportSessionRegistry } from './sessions/transport.ts';
 import type { McpTaskStore } from './tasks/mcp-tasks.ts';
 import type { ScriptService } from './scripts/service.ts';
 import { VERSION } from '@zhangliang0115/repl-server-core';
@@ -21,6 +21,7 @@ export interface McpContext {
   tasks: McpTaskStore;
   /** Effective capability: declared by this request and not vetoed by the binding's agent. */
   tasksDeclared: boolean;
+  /** Legacy `Mcp-Session-Id`, or the derived client key of a modern request (same as `identity.mcp`). */
   transportId: string;
   /** JSON-RPC id of this request; `null` for notifications. Stamped into eval audits. */
   requestId: string | number | null;
@@ -55,8 +56,9 @@ export interface AppOptions {
     recordOut(input: Record<string, unknown>): void;
   };
   /**
-   * Observes the identity resolved for a request on a transport session. The
-   * admin client list uses it to show live binding/client per `Mcp-Session-Id`.
+   * Observes the identity resolved for a request, keyed by its scope (legacy
+   * `Mcp-Session-Id` or modern client key). The admin client list uses it to
+   * show live binding/client per legacy transport session.
    */
   onSessionActivity?: (transportId: string, identity: RequestIdentity) => void;
   /** Local OAuth authorization server; discovery and consent routes mount when present. */
@@ -231,11 +233,23 @@ export function createApp(options: AppOptions): Server {
 
       const method = methodOf(message);
       const header = req.headers['mcp-session-id'];
-      const requestedId = Array.isArray(header) ? header[0] : header;
+      const rawSessionId = Array.isArray(header) ? header[0] : header;
+      // An empty header can never name a session; treat it like no header.
+      const requestedId = rawSessionId === '' ? undefined : rawSessionId;
 
-      let transportId: string;
-      if (requestedId === undefined) {
-        const session = options.sessions.create(method === 'initialize' ? 'legacy' : 'modern', {
+      // Only legacy clients have a transport session (MCP 2026-07-28 retired
+      // `Mcp-Session-Id`): `initialize` opens one, a session header resumes one.
+      // Every other request is modern: no session is created or echoed, and its
+      // scope is the client key derived from the resolved identity below.
+      let legacySession: TransportSession | null = null;
+      if (requestedId !== undefined) {
+        legacySession = await options.sessions.touch(requestedId);
+        if (legacySession === null) {
+          sendJson(res, 404, { error: { code: 'SESSION_NOT_FOUND', message: 'session expired or unknown' } });
+          return;
+        }
+      } else if (method === 'initialize') {
+        const session = options.sessions.create('legacy', {
           onClose: async (reason) => {
             log(`transport closed (${reason})`, { scope: 'mcp', mcp: session.id });
             // DELETE /mcp and idle expiry both land here: drop the transport's
@@ -245,15 +259,11 @@ export function createApp(options: AppOptions): Server {
             options.tasks.clearOwner(session.id);
           },
         });
-        transportId = session.id;
-      } else {
-        const session = await options.sessions.touch(requestedId);
-        if (session === null) {
-          sendJson(res, 404, { error: { code: 'SESSION_NOT_FOUND', message: 'session expired or unknown' } });
-          return;
-        }
-        transportId = session.id;
+        legacySession = session;
       }
+      const sessionHeader: Record<string, string> =
+        legacySession === null ? {} : { 'mcp-session-id': legacySession.id };
+      let transportId = legacySession?.id ?? '';
 
       // A client that aborts the HTTP request closes the response before the
       // server ends it; log it so cancellation behavior can be observed.
@@ -296,6 +306,7 @@ export function createApp(options: AppOptions): Server {
         return;
       }
 
+      if (legacySession === null) transportId = clientKeyFor(outcome);
       const identity = toRequestIdentity(outcome, { mcp: transportId });
       options.onSessionActivity?.(transportId, identity);
       const messageId = (message as { id?: unknown }).id;
@@ -338,7 +349,7 @@ export function createApp(options: AppOptions): Server {
         durMs: Date.now() - started,
       });
       if (response === null) {
-        res.writeHead(202, { 'mcp-session-id': transportId });
+        res.writeHead(202, sessionHeader);
         res.end();
         return;
       }
@@ -350,7 +361,7 @@ export function createApp(options: AppOptions): Server {
           ? { error: response.error, ok: false }
           : { result: response.result, ok: true }),
       });
-      sendJson(res, 200, response, { 'mcp-session-id': transportId });
+      sendJson(res, 200, response, sessionHeader);
     } catch (error) {
       log(`unhandled request error: ${(error as Error).message}`, { level: 'error', scope: 'mcp' });
       if (!res.headersSent) {

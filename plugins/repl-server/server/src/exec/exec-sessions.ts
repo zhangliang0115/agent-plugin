@@ -1,8 +1,9 @@
 /** Execution-session registry: lazy creation, quotas and handle lifecycle.
  *
  * An execution session is keyed by `(binding, workspace realpath)` for a bound
- * client and by `(Mcp-Session-Id, workspace realpath)` for an unbound client.
- * `mcpSessionId` records the transport that created the session; it is
+ * client and by `(request scope, workspace realpath)` for an unbound client; the
+ * scope is the legacy `Mcp-Session-Id` or a modern request's derived client key.
+ * `mcpSessionId` records the scope that created the session; it is
  * correlation/diagnostic data only and never identifies a bound session.
  *
  * The registry never spawns or terminates anything itself: the executor owns

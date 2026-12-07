@@ -945,7 +945,8 @@ test('GET /clients reports live sessions and PUT destroys the binding sessions',
       undefined,
       clientAuth,
     );
-    const session = discover.headers.get('mcp-session-id') ?? '';
+    // Modern requests carry no Mcp-Session-Id; the list keys them by the derived client key.
+    assert.equal(discover.headers.get('mcp-session-id'), null);
     const call = await rpc(
       app.base,
       {
@@ -960,7 +961,7 @@ test('GET /clients reports live sessions and PUT destroys the binding sessions',
           },
         },
       },
-      session,
+      undefined,
       clientAuth,
     );
     assert.equal(call.status, 200);
@@ -979,8 +980,8 @@ test('GET /clients reports live sessions and PUT destroys the binding sessions',
       }>;
     };
     assert.equal(listedBody.clients[0]?.activeSessions, 1, 'activeSessions is no longer always 0');
-    const listedSession = listedBody.sessions.find((entry) => entry.mcpSessionId === session);
-    assert.equal(listedSession?.bindingId, createdBody.client.id);
+    const listedSession = listedBody.sessions.find((entry) => entry.bindingId === createdBody.client.id);
+    assert.match(listedSession?.mcpSessionId ?? '', /^ck_[0-9a-f]{32}$/);
     assert.equal(listedSession?.client, 'claude-code/2.1.327');
     assert.equal(listedSession?.clientName, 'claude-code');
     assert.equal(listedSession?.clientVersion, '2.1.327');
@@ -1127,8 +1128,14 @@ test('the lifecycle sweep expires idle transport sessions and cascades', async (
   const app = await start({ transportIdleMs: 10, sweepIntervalMs: 3_600_000 });
   t.after(app.close);
 
-  const discover = await rpc(app.base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
-  const session = discover.headers.get('mcp-session-id') ?? '';
+  // Only legacy `initialize` opens a transport session; modern requests have none to expire.
+  const init = await rpc(app.base, {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'legacy', version: '1' } },
+  });
+  const session = init.headers.get('mcp-session-id') ?? '';
   assert.match(session, /^mcp_/);
   await new Promise((resolve) => setTimeout(resolve, 30));
 

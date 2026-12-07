@@ -79,6 +79,8 @@ export interface IdentityAllowed {
   client: string;
   clientName: string;
   clientVersion: string;
+  /** OAuth client id when the request carried a local OAuth access token. */
+  oauthClientId?: string;
 }
 
 export interface IdentityDenied {
@@ -157,6 +159,7 @@ export async function resolveIdentity(
             client,
             clientName,
             clientVersion,
+            oauthClientId: oauth.clientId,
           });
         }
       }
@@ -167,6 +170,7 @@ export async function resolveIdentity(
         client,
         clientName,
         clientVersion,
+        oauthClientId: oauth.clientId,
       });
     }
     return deny('unknown_token', 'unknown client token');
@@ -196,8 +200,39 @@ async function findBinding(
   throw new TypeError('client binding lookup needs findByTokenHash or findByToken');
 }
 
+/** Prefix of a derived client key; distinct from the `mcp_` transport-session ids. */
+export const CLIENT_KEY_PREFIX = 'ck_';
+
+/**
+ * Stable per-request key for a modern (`server/discover`) request, which carries no
+ * `Mcp-Session-Id` (MCP 2026-07-28). It stands where the transport-session id stands for
+ * legacy clients: `RequestIdentity.mcp`, so it is the task and execution-session owner of
+ * an unbound client.
+ *
+ * Inputs: the credential class (binding id, OAuth client id, global token, or none) and
+ * `clientInfo.name`. The version is left out so a client upgrade keeps its tasks; an OAuth
+ * client id is used instead of the access token so a token refresh keeps them too. No token
+ * material enters the hash: the key is shown in audit and the admin client list. The client
+ * name is self-reported, so it only separates clients that already share one credential.
+ */
+export function clientKeyFor(outcome: IdentityAllowed): string {
+  const subject =
+    outcome.binding !== null
+      ? `binding\u0000${outcome.binding.id}`
+      : outcome.reason === 'oauth_token'
+        ? `oauth\u0000${outcome.oauthClientId ?? ''}`
+        : outcome.reason === 'global_token'
+          ? 'global'
+          : 'none';
+  const digest = sha256Hex(`repl-server/client-key\u0000${subject}\u0000${outcome.clientName}`);
+  return `${CLIENT_KEY_PREFIX}${digest.slice(0, 32)}`;
+}
+
 export interface IdentityIds {
-  /** `Mcp-Session-Id` of the current transport session. */
+  /**
+   * Request scope: the `Mcp-Session-Id` of a legacy transport session, or the
+   * {@link clientKeyFor} key of a modern request.
+   */
   mcp: string;
   /** Exec-session id once one exists. */
   exec?: string;
@@ -221,7 +256,7 @@ export function toRequestIdentity(outcome: IdentityAllowed, ids: IdentityIds): R
 function allow(
   fields: Pick<
     IdentityAllowed,
-    'identity' | 'binding' | 'reason' | 'client' | 'clientName' | 'clientVersion'
+    'identity' | 'binding' | 'reason' | 'client' | 'clientName' | 'clientVersion' | 'oauthClientId'
   >,
 ): IdentityAllowed {
   return { ok: true, ...fields };
