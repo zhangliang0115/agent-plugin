@@ -252,9 +252,11 @@ interface CollectedFrames {
   truncated: boolean;
 }
 
+/** Same line read twice (overlapping files) dedupes; frames of two requests (`rid`) never do. */
 function frameDedupeKey(event: AuditEvent): string {
   return JSON.stringify([
     event.event,
+    event.rid ?? null,
     event.mcp ?? null,
     event.id ?? null,
     event.ts,

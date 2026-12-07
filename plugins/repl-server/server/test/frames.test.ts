@@ -384,3 +384,42 @@ test('redactText keeps the key and hides the value', () => {
   assert.match(redacted, /^Authorization: <redacted>(?: <redacted>)?$/);
   assert.equal(redactText('plain text'), 'plain text');
 });
+
+test('frames that carry a server request id pair by it, even with the same mcp and JSON-RPC id', () => {
+  const { clock, sink, recorder } = makeRecorder('summary');
+  // Two clients share one client key and both use JSON-RPC id 1.
+  recorder.recordIn({ mcp: 'ck_shared', rid: 'r-a', id: 1, method: 'tools/call', binding: 'cb_a' });
+  clock.advance(10);
+  recorder.recordIn({ mcp: 'ck_shared', rid: 'r-b', id: 1, method: 'tools/list', binding: 'cb_b' });
+  clock.advance(5);
+  // The second request answers first.
+  recorder.recordOut({ mcp: 'ck_shared', rid: 'r-b', id: 1, result: {} });
+  clock.advance(20);
+  recorder.recordOut({ mcp: 'ck_shared', rid: 'r-a', id: 1, result: {} });
+  recorder.flush();
+
+  const outs = sink.events.filter((event) => event.event === 'proto_out');
+  assert.equal(outs[0]?.rid, 'r-b');
+  assert.equal(outs[0]?.method, 'tools/list');
+  assert.equal(outs[0]?.binding, 'cb_b');
+  assert.equal(outs[0]?.durMs, 5);
+  assert.equal(outs[1]?.rid, 'r-a');
+  assert.equal(outs[1]?.method, 'tools/call');
+  assert.equal(outs[1]?.binding, 'cb_a');
+  assert.equal(outs[1]?.durMs, 35);
+
+  const pairs = pairProtocolFrames(sink.events);
+  const byRid = new Map(pairs.map((pair) => [pair.request?.rid, pair]));
+  assert.equal(byRid.get('r-a')?.response?.rid, 'r-a');
+  assert.equal(byRid.get('r-b')?.response?.rid, 'r-b');
+});
+
+test('frames without a request id still pair by mcp and JSON-RPC id', () => {
+  const { sink, recorder } = makeRecorder('summary');
+  recorder.recordIn({ mcp: 'mcp_1', id: 7, method: 'ping' });
+  recorder.recordOut({ mcp: 'mcp_1', id: 7, result: {} });
+  recorder.flush();
+  assert.equal(sink.events[1]?.method, 'ping');
+  assert.equal('rid' in (sink.events[1] ?? {}), false);
+  assert.equal(pairProtocolFrames(sink.events)[0]?.response?.id, 7);
+});

@@ -834,6 +834,37 @@ test('frames endpoint pairs requests/responses and strips detail by default', as
   assert.equal(badDetail.status, 400);
 });
 
+test('frames endpoint keeps rid-distinct frames that share mcp, id and timestamp', async (t) => {
+  const { dir } = await createFixture(t);
+  const ts = new Date(DAY_18 + 500).toISOString();
+  const common = { v: 1, ...IDENTITY, mcp: 'ck_shared', ts, id: 9, method: 'tools/list', bytes: 10 };
+  // Two clients on one client key, same JSON-RPC id, same millisecond: only `rid` differs.
+  const extra = [
+    { ...common, event: 'proto_in', rid: 'r-a' },
+    { ...common, event: 'proto_in', rid: 'r-b' },
+    { ...common, event: 'proto_out', rid: 'r-b', ok: true, durMs: 1 },
+    { ...common, event: 'proto_out', rid: 'r-a', ok: true, durMs: 2 },
+  ];
+  await writeFile(
+    join(dir, 'events-2026-11-18.jsonl'),
+    `${extra.map((event) => JSON.stringify(event)).join('\n')}\n`,
+    { encoding: 'utf8', flag: 'a' },
+  );
+  const endpoints = createAuditEndpoints({ dir });
+
+  const response = await endpoints.frames({
+    identity: IDENTITY,
+    params: new URLSearchParams({ mcp: 'ck_shared' }),
+  });
+  const frames = bodyOf(response).frames as Array<Record<string, unknown>>;
+  assert.equal(frames.length, 2, 'neither request is dropped as a duplicate');
+  for (const frame of frames) {
+    const request = frame.request as Record<string, unknown>;
+    const reply = frame.response as Record<string, unknown>;
+    assert.equal(request.rid, reply.rid);
+  }
+});
+
 test('frames endpoint filters by tool, protocol status and execution result', async (t) => {
   const { dir } = await createFixture(t);
   const at = (offset: number): string => new Date(DAY_18 + 100 + offset).toISOString();

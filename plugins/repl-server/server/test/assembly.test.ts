@@ -1,5 +1,6 @@
 // hook-allow: localhost-only test fetch, no external egress
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1397,4 +1398,79 @@ test('a rejected relation change is not written or applied', async (t) => {
       await app.close();
     }
   });
+});
+
+test('strict mode: OAuth register, consent, token exchange and a bound /mcp call end to end', async (t) => {
+  const app = await start({ strictAuth: true });
+  t.after(app.close);
+  const { binding } = createClientBinding(app.assembly.db, { label: 'e2e binding' });
+  const redirectUri = 'http://127.0.0.1:53682/callback';
+
+  // Without a token the endpoint asks for OAuth.
+  const anonymous = await rpc(app.base, { jsonrpc: '2.0', id: 1, method: 'server/discover' });
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.headers.get('www-authenticate') ?? '', /resource_metadata="/);
+
+  const registered = await fetch(`${app.base}/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: 'e2e-client', redirect_uris: [redirectUri] }),
+  });
+  assert.equal(registered.status, 201);
+  const clientId = ((await registered.json()) as { client_id: string }).client_id;
+
+  const verifier = 'e2e-verifier-0123456789abcdef0123456789abcdef';
+  const authorize = {
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+    state: 'e2e',
+  };
+  const page = await fetch(`${app.base}/authorize?${new URLSearchParams(authorize).toString()}`);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.ok(html.includes(binding.id), 'the loopback consent page lists the binding');
+  const csrf = /name="csrf_token" value="([0-9a-f]+)"/.exec(html)?.[1] ?? '';
+  assert.notEqual(csrf, '');
+
+  const consented = await fetch(`${app.base}/authorize`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: app.base },
+    body: new URLSearchParams({ ...authorize, csrf_token: csrf, decision: 'allow', binding_id: binding.id }).toString(),
+    redirect: 'manual',
+  });
+  assert.equal(consented.status, 302);
+  const code = new URL(consented.headers.get('location') ?? '').searchParams.get('code') ?? '';
+
+  const exchanged = await fetch(`${app.base}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }).toString(),
+  });
+  assert.equal(exchanged.status, 200);
+  const accessToken = ((await exchanged.json()) as { access_token: string }).access_token;
+  const auth = { authorization: `Bearer ${accessToken}` };
+
+  const call = await rpc(
+    app.base,
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'run_script', arguments: { code: 'return 1' } } },
+    undefined,
+    auth,
+  );
+  assert.equal(call.status, 200);
+  assert.equal(call.headers.get('mcp-session-id'), null);
+  assert.equal(((await call.json()) as { result: { isError: boolean } }).result.isError, false);
+
+  // The execution session belongs to the binding chosen on the consent page.
+  const exec = app.assembly.gateway.sessions.list();
+  assert.equal(exec.length, 1);
+  assert.equal(exec[0]?.binding, binding.id);
 });

@@ -6,6 +6,20 @@ import { systemClock, type Clock } from '../ports.ts';
 /** Idle TTL from protocol.md §8: a transport session dies 60 minutes after its last request. */
 export const TRANSPORT_IDLE_MS = 60 * 60_000;
 
+/** Upper bound on live transport sessions; `create` refuses beyond it. */
+export const MAX_TRANSPORT_SESSIONS = 1024;
+
+/** Thrown by `create` when the registry already holds `maxSessions` live sessions. */
+export class TransportSessionLimitError extends Error {
+  readonly limit: number;
+
+  constructor(limit: number) {
+    super(`transport session limit reached (${limit})`);
+    this.name = 'TransportSessionLimitError';
+    this.limit = limit;
+  }
+}
+
 /**
  * Flow a session belongs to. `/mcp` only creates `legacy` sessions (from `initialize`);
  * modern requests carry no `Mcp-Session-Id` and never get a record. `modern` stays in the
@@ -36,6 +50,8 @@ export interface TransportSessionRegistryOptions {
   clock?: Clock;
   /** Defaults to {@link TRANSPORT_IDLE_MS}; tests shrink it. */
   idleMs?: number;
+  /** Defaults to {@link MAX_TRANSPORT_SESSIONS}. */
+  maxSessions?: number;
 }
 
 interface TransportSessionRecord extends TransportSession {
@@ -52,14 +68,21 @@ export class TransportSessionRegistry {
   private readonly records = new Map<string, TransportSessionRecord>();
   private readonly clock: Clock;
   private readonly idleMs: number;
+  private readonly maxSessions: number;
 
   constructor(options: TransportSessionRegistryOptions = {}) {
     this.clock = options.clock ?? systemClock;
     this.idleMs = options.idleMs ?? TRANSPORT_IDLE_MS;
+    this.maxSessions = options.maxSessions ?? MAX_TRANSPORT_SESSIONS;
   }
 
-  /** Creates a session whose mode is fixed for its whole life; the id is `mcp_<32 hex>`. */
+  /**
+   * Creates a session whose mode is fixed for its whole life; the id is `mcp_<32 hex>`.
+   * Throws {@link TransportSessionLimitError} when `maxSessions` sessions are live; idle
+   * ones are only reclaimed by `get`/`touch`/`sweep`, never here.
+   */
   create(mode: TransportMode, hooks: TransportSessionHooks = {}): TransportSession {
+    if (this.records.size >= this.maxSessions) throw new TransportSessionLimitError(this.maxSessions);
     const now = this.clock.now();
     const record: TransportSessionRecord = {
       id: newId('mcpSession'),

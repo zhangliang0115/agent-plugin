@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 import { createLog, type LogFn } from './log.ts';
@@ -9,7 +10,12 @@ import { parseClientInfo } from './client-info.ts';
 import type { JsonRpcDispatcher } from './mcp/jsonrpc.ts';
 import type { Catalog, ExecutionGateway, RequestIdentity } from './ports.ts';
 import type { ReportService } from './reports/service.ts';
-import type { TransportSession, TransportSessionRegistry } from './sessions/transport.ts';
+import {
+  TransportSessionLimitError,
+  type TransportSession,
+  type TransportSessionRegistry,
+} from './sessions/transport.ts';
+import { INITIALIZE_PROTOCOL_VERSIONS } from './mcp/discover.ts';
 import type { McpTaskStore } from './tasks/mcp-tasks.ts';
 import type { ScriptService } from './scripts/service.ts';
 import { VERSION } from '@zhangliang0115/repl-server-core';
@@ -101,6 +107,17 @@ async function readBody(req: IncomingMessage): Promise<string> {
 }
 
 class BodyTooLargeError extends Error {}
+
+function headerOf(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/** `Mcp-Session-Id`, with an empty value treated as absent: it can never name a session. */
+function sessionHeaderOf(req: IncomingMessage): string | undefined {
+  const value = headerOf(req, 'mcp-session-id');
+  return value === '' ? undefined : value;
+}
 
 function methodOf(message: unknown): string | null {
   if (typeof message !== 'object' || message === null) return null;
@@ -194,8 +211,7 @@ export function createApp(options: AppOptions): Server {
       }
 
       if (req.method === 'DELETE') {
-        const id = req.headers['mcp-session-id'];
-        const sessionId = Array.isArray(id) ? id[0] : id;
+        const sessionId = sessionHeaderOf(req);
         if (sessionId === undefined) {
           sendJson(res, 400, { error: { code: 'MISSING_SESSION', message: 'Mcp-Session-Id is required' } });
           return;
@@ -232,16 +248,35 @@ export function createApp(options: AppOptions): Server {
       }
 
       const method = methodOf(message);
-      const header = req.headers['mcp-session-id'];
-      const rawSessionId = Array.isArray(header) ? header[0] : header;
-      // An empty header can never name a session; treat it like no header.
-      const requestedId = rawSessionId === '' ? undefined : rawSessionId;
+
+      // Streamable HTTP transport (2025-06-18 and later revisions): a present but
+      // unsupported MCP-Protocol-Version is a 400; a missing one is accepted. The
+      // 2026-07-28 transport page was not reviewed, so this follows the earlier rule.
+      // `initialize` is exempt: the version is negotiated in its body (with fallback
+      // to the latest legacy revision), and the header rule applies to later requests.
+      const protocolVersion = headerOf(req, 'mcp-protocol-version');
+      if (
+        method !== 'initialize'
+        && protocolVersion !== undefined
+        && !INITIALIZE_PROTOCOL_VERSIONS.includes(protocolVersion)
+      ) {
+        sendJson(res, 400, {
+          error: {
+            code: 'UNSUPPORTED_PROTOCOL_VERSION',
+            message: `unsupported MCP-Protocol-Version: ${protocolVersion}`,
+            supportedVersions: [...INITIALIZE_PROTOCOL_VERSIONS],
+          },
+        });
+        return;
+      }
+      const requestedId = sessionHeaderOf(req);
 
       // Only legacy clients have a transport session (MCP 2026-07-28 retired
-      // `Mcp-Session-Id`): `initialize` opens one, a session header resumes one.
-      // Every other request is modern: no session is created or echoed, and its
-      // scope is the client key derived from the resolved identity below. Strict
-      // mode admits only bound clients, so there ownership is the binding.
+      // `Mcp-Session-Id`): `initialize` opens one once the caller is authenticated,
+      // a session header resumes one. Every other request is modern: no session is
+      // created or echoed, and its scope is the client key derived from the resolved
+      // identity below. Strict mode admits only bound clients, so there ownership is
+      // the binding.
       let legacySession: TransportSession | null = null;
       if (requestedId !== undefined) {
         legacySession = await options.sessions.touch(requestedId);
@@ -249,22 +284,10 @@ export function createApp(options: AppOptions): Server {
           sendJson(res, 404, { error: { code: 'SESSION_NOT_FOUND', message: 'session expired or unknown' } });
           return;
         }
-      } else if (method === 'initialize') {
-        const session = options.sessions.create('legacy', {
-          onClose: async (reason) => {
-            log(`transport closed (${reason})`, { scope: 'mcp', mcp: session.id });
-            // DELETE /mcp and idle expiry both land here: drop the transport's
-            // unbound exec sessions, their workers/serve handles and tasks.
-            // Bound clients keep their execution sessions across transports.
-            await options.gateway.destroyTransport(session.id);
-            options.tasks.clearOwner(session.id);
-          },
-        });
-        legacySession = session;
       }
-      const sessionHeader: Record<string, string> =
-        legacySession === null ? {} : { 'mcp-session-id': legacySession.id };
       let transportId = legacySession?.id ?? '';
+      // One id per HTTP request: protocol frames pair on it, not on the client's JSON-RPC id.
+      const rid = randomUUID();
 
       // A client that aborts the HTTP request closes the response before the
       // server ends it; log it so cancellation behavior can be observed.
@@ -307,11 +330,37 @@ export function createApp(options: AppOptions): Server {
         return;
       }
 
-      if (legacySession === null) transportId = clientKeyFor(outcome);
+      if (legacySession === null && requestedId === undefined && method === 'initialize') {
+        try {
+          const session = options.sessions.create('legacy', {
+            onClose: async (reason) => {
+              log(`transport closed (${reason})`, { scope: 'mcp', mcp: session.id });
+              // DELETE /mcp and idle expiry both land here: drop the transport's
+              // unbound exec sessions, their workers/serve handles and tasks.
+              // Bound clients keep their execution sessions across transports.
+              await options.gateway.destroyTransport(session.id);
+              options.tasks.clearOwner(session.id);
+            },
+          });
+          legacySession = session;
+        } catch (error) {
+          if (!(error instanceof TransportSessionLimitError)) throw error;
+          sendJson(res, 503, {
+            error: { code: 'TOO_MANY_SESSIONS', message: `too many live transport sessions (limit ${error.limit})` },
+          });
+          return;
+        }
+      }
+      const sessionHeader: Record<string, string> =
+        legacySession === null ? {} : { 'mcp-session-id': legacySession.id };
+      transportId = legacySession?.id ?? clientKeyFor(outcome);
       const identity = toRequestIdentity(outcome, { mcp: transportId });
-      options.onSessionActivity?.(transportId, identity);
+      // The admin client list shows live legacy sessions only; modern client keys
+      // would just accumulate here, so they are not reported.
+      if (legacySession !== null) options.onSessionActivity?.(transportId, identity);
       const messageId = (message as { id?: unknown }).id;
       options.frames?.recordIn({
+        rid,
         mcp: transportId,
         identity: identity.identity,
         binding: identity.binding,
@@ -355,6 +404,7 @@ export function createApp(options: AppOptions): Server {
         return;
       }
       options.frames?.recordOut({
+        rid,
         mcp: transportId,
         id: typeof messageId === 'string' || typeof messageId === 'number' ? messageId : null,
         ...(method === null ? {} : { method }),

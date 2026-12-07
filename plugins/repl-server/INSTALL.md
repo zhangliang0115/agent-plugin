@@ -42,6 +42,7 @@ repl-server --host 0.0.0.0 \
 - 严格模式下 `/mcp` 必须带已注册的 client token；全局 `mcp-token` 和无 token 都返回 401。
 - 管理端自动登录只对 loopback 请求生效：本机浏览器和 Tailscale Serve 转发的请求直接进入；直连 8787 的其他设备仍需 `/admin?token=<admin-token>`。
 - MCP 客户端 URL 换成 `http://<node>.<tailnet>.ts.net:8787/mcp`，token 不变。
+- 直连 8787 的远端设备不能走 OAuth 授权：`/register`、`/authorize`、`/token` 只接受回环对端，远端返回 403。远端客户端用管理端新建的 client token（`Authorization: Bearer <client-token>`）。经 Tailscale Serve 转发的请求对端是本机回环，可以照常授权。
 - 需要 HTTPS 时让 Tailscale Serve 终止 TLS（不影响已有的 443 规则）：
 
   ```bash
@@ -89,5 +90,7 @@ curl -s http://127.0.0.1:8787/health
 - `EADDRINUSE`：端口被占用，换 `--port`。
 - 401：token 未知或已撤销；重新创建绑定。
 - 403（`unbound_client`）：严格模式下 OAuth token 没有可用的绑定（绑定已删除，或是授权页改为必选之前签发的）；在 `/mcp` 面板重新授权并在授权页选一个绑定。
+- OAuth 注册返回 400 `invalid_redirect_uri`：客户端的回调地址不是 `https`，也不是 `http://127.0.0.1`、`http://localhost`、`http://[::1]`；这类客户端改用 client token。
+- 提交授权页返回 403（提示 Origin 或 CSRF）：授权页过期（10 分钟）或不是从本服务打开的；从 MCP 客户端重新发起授权，在新打开的页面上操作。
 - 授权页的「允许访问」不可用，或提交后提示「必须选择一个客户端绑定」：还没有绑定或没选；先在 `http://127.0.0.1:8787/admin` 的客户端页新建绑定，回到授权页选中后再允许。
 - 管理端打不开：确认 `Host` 在 `--allowed-hosts` 里；远程访问时还要在 URL 带 `?token=<admin-token>`。

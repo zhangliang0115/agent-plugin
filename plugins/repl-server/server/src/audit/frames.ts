@@ -2,8 +2,9 @@
  * Protocol-frame recording for the MCP transport (srv-16).
  *
  * One recorder owns one JSON-RPC session's frame stream. `recordIn` /
- * `recordOut` build audit events and pair responses to requests by
- * `(mcp session, id)` so a response frame inherits the request `method` and
+ * `recordOut` build audit events and pair responses to requests by the
+ * server-side request id `rid` (falling back to `(mcp session, id)` for frames
+ * without one) so a response frame inherits the request `method` and
  * `durMs`. Three modes are supported, matching `docs/02 §6.6`:
  * - `off`: nothing is recorded.
  * - `summary` (default): direction, id, method, duration, byte length, status.
@@ -73,6 +74,11 @@ export interface FrameContext {
 }
 
 export interface FrameInInput extends FrameContext {
+  /**
+   * Server-side id of the HTTP request. When present, request and response pair on it
+   * instead of `(mcp, id)`: clients sharing one scope reuse the same JSON-RPC ids.
+   */
+  rid?: string;
   id?: string | number | null;
   method: string;
   params?: unknown;
@@ -81,6 +87,8 @@ export interface FrameInInput extends FrameContext {
 }
 
 export interface FrameOutInput extends FrameContext {
+  /** Same value as the matching {@link FrameInInput.rid}. */
+  rid?: string;
   id?: string | number | null;
   method?: string;
   result?: unknown;
@@ -262,6 +270,11 @@ export function frameKey(mcp: string, id: string | number): string {
   return `${mcp}\u0000${typeof id}:${String(id)}`;
 }
 
+/** Pairing key of one frame: its server request id when it has one, else `(mcp, id)`. */
+function pairKey(rid: unknown, mcp: string, id: string | number): string {
+  return typeof rid === 'string' && rid !== '' ? `rid\u0000${rid}` : frameKey(mcp, id);
+}
+
 function baseEvent(ts: number, name: 'proto_in' | 'proto_out', context: FrameContext): AuditEvent {
   const event: AuditEvent = {
     v: AUDIT_SCHEMA_VERSION,
@@ -289,7 +302,8 @@ function asPromise(value: Promise<void> | void): Promise<void> | null {
 /**
  * Records JSON-RPC frames for one transport session.
  *
- * Requests are paired to responses by `(mcp, id)`. Notifications (`id: null`)
+ * Requests are paired to responses by `rid`, or by `(mcp, id)` when a frame has no
+ * `rid`. Notifications (`id: null`)
  * are recorded without pairing. Writes are asynchronous (microtask) so a
  * burst within one tick exercises the bounded queue; call `flush()` when an
  * immediate, deterministic drain is needed.
@@ -330,6 +344,7 @@ export class ProtocolFrameRecorder {
     const now = this.clock.now();
     const id = input.id ?? null;
     const event = baseEvent(now, 'proto_in', input);
+    if (input.rid !== undefined) event.rid = input.rid;
     event.id = id;
     event.method = input.method;
     event.bytes = input.bytes ?? jsonBytes(input.params);
@@ -346,7 +361,7 @@ export class ProtocolFrameRecorder {
     if (this.mode === 'off') return;
     const now = this.clock.now();
     const id = input.id ?? null;
-    const pending = id === null ? undefined : this.takePending(input.mcp, id);
+    const pending = id === null ? undefined : this.takePending(pairKey(input.rid, input.mcp, id));
     const context: FrameContext = {
       mcp: input.mcp,
       identity: input.identity ?? pending?.identity,
@@ -358,6 +373,7 @@ export class ProtocolFrameRecorder {
       evalId: input.evalId,
     };
     const event = baseEvent(now, 'proto_out', context);
+    if (input.rid !== undefined) event.rid = input.rid;
     event.id = id;
     event.method = input.method ?? pending?.method ?? null;
     event.bytes = input.bytes ?? jsonBytes(input.error !== undefined ? input.error : input.result);
@@ -422,7 +438,7 @@ export class ProtocolFrameRecorder {
   }
 
   private remember(id: string | number, input: FrameInInput, now: number): void {
-    const key = frameKey(input.mcp, id);
+    const key = pairKey(input.rid, input.mcp, id);
     const entry: PendingFrame = {
       method: input.method,
       startedAt: now,
@@ -450,8 +466,7 @@ export class ProtocolFrameRecorder {
     }
   }
 
-  private takePending(mcp: string, id: string | number): PendingFrame | undefined {
-    const key = frameKey(mcp, id);
+  private takePending(key: string): PendingFrame | undefined {
     const list = this.pending.get(key);
     if (list === undefined) return undefined;
     const entry = list.shift();
@@ -551,7 +566,7 @@ export function pairProtocolFrames(events: Iterable<AuditEvent>): ProtocolFrameP
       });
       continue;
     }
-    const key = frameKey(mcp, id);
+    const key = pairKey(event.rid, mcp, id);
     if (event.event === 'proto_in') {
       const pair: ProtocolFramePair = {
         mcp,

@@ -3,8 +3,9 @@
  *
  * The MCP client discovers `/.well-known/oauth-protected-resource`, registers
  * itself dynamically, gets an authorization code through the loopback consent
- * page, and trades it for a bearer token. Everything lives in memory: a server
- * restart invalidates tokens, and the client simply authorizes again.
+ * page, and trades it for a bearer token. Authorizations are written through to
+ * the optional persistence (`oauth_authorizations`), so they survive a restart;
+ * client registrations, codes and consent tokens stay in memory.
  *
  * @module
  */
@@ -17,6 +18,10 @@ const CODE_TTL_MS = 60_000;
 const ACCESS_TTL_MS = 365 * 24 * 3_600_000;
 const REFRESH_TTL_MS = 365 * 24 * 3_600_000;
 const MAX_CLIENTS = 64;
+/** A consent page must be submitted within this window. */
+const CONSENT_TTL_MS = 10 * 60_000;
+/** Open consent pages kept at once; the oldest is dropped first. */
+const MAX_CONSENTS = 256;
 
 export interface OAuthClient {
   readonly clientId: string;
@@ -79,6 +84,8 @@ export class OAuthStore {
   private readonly access = new Map<string, OAuthToken>();
   /** refresh token hash → access token hash, so a refresh rotates both. */
   private readonly refresh = new Map<string, string>();
+  /** CSRF token of an open consent page → the client it was issued for. Insertion-ordered. */
+  private readonly consents = new Map<string, { clientId: string; expiresAt: number }>();
   private readonly persistence: OAuthPersistence | undefined;
 
   constructor(persistence?: OAuthPersistence) {
@@ -122,6 +129,39 @@ export class OAuthStore {
 
   client(clientId: string): OAuthClient | undefined {
     return this.clients.get(clientId);
+  }
+
+  /** CSRF token for one consent page of `clientId`; 64 lowercase hex characters. */
+  issueConsentToken(clientId: string): string {
+    const now = Date.now();
+    for (const [token, entry] of this.consents) {
+      if (entry.expiresAt <= now) this.consents.delete(token);
+    }
+    while (this.consents.size >= MAX_CONSENTS) {
+      const oldest = this.consents.keys().next().value;
+      if (oldest === undefined) break;
+      this.consents.delete(oldest);
+    }
+    const token = randomBytes(32).toString('hex');
+    this.consents.set(token, { clientId, expiresAt: now + CONSENT_TTL_MS });
+    return token;
+  }
+
+  /** True when `token` was issued for `clientId` and has not expired or been consumed. */
+  checkConsentToken(token: string, clientId: string): boolean {
+    if (token === '') return false;
+    const entry = this.consents.get(token);
+    if (entry === undefined) return false;
+    if (entry.expiresAt <= Date.now()) {
+      this.consents.delete(token);
+      return false;
+    }
+    return timingSafeEqualString(entry.clientId, clientId);
+  }
+
+  /** Ends a consent page once it produced a decision (code issued or access denied). */
+  consumeConsentToken(token: string): void {
+    this.consents.delete(token);
   }
 
   issueCode(input: {
@@ -283,7 +323,8 @@ export function authorizationServerMetadata(baseUrl: string): Record<string, unk
  * Consent page. Local single-user server, so the page carries the whole
  * decision: which client, where it redirects, and which binding the resulting
  * token inherits. A binding is required; with none configured, allow is disabled
- * and the page points at the admin UI.
+ * and the page points at the admin UI. `csrfToken` is the server-issued consent
+ * token; a `csrf_token` arriving in the query is never echoed back.
  */
 export function consentPage(input: {
   clientName: string;
@@ -292,10 +333,13 @@ export function consentPage(input: {
   resource: string;
   params: Record<string, string>;
   bindings: ReadonlyArray<{ id: string; label: string; agent?: string | null }>;
+  csrfToken: string;
 }): string {
-  const hidden = Object.entries(input.params)
-    .map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`)
-    .join('');
+  const hidden =
+    Object.entries(input.params)
+      .filter(([key]) => key !== 'csrf_token')
+      .map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`)
+      .join('') + `<input type="hidden" name="csrf_token" value="${escapeHtml(input.csrfToken)}">`;
   const options = input.bindings
     .map((binding) => {
       const agent = binding.agent === undefined || binding.agent === null ? '' : ` · ${escapeHtml(binding.agent)}`;

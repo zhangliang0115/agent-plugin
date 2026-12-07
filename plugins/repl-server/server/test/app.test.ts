@@ -9,6 +9,7 @@ import { JsonRpcDispatcher } from '../src/mcp/jsonrpc.ts';
 import { createMethodTable } from '../src/mcp/methods.ts';
 import { TransportSessionRegistry } from '../src/sessions/transport.ts';
 import { McpTaskStore, ownerOf } from '../src/tasks/mcp-tasks.ts';
+import { OAuthStore } from '../src/auth/oauth.ts';
 import type { Catalog, ExecutionGateway } from '../src/ports.ts';
 
 const gateway: ExecutionGateway = {
@@ -43,10 +44,16 @@ async function listen(options: {
   dispatcher?: JsonRpcDispatcher<McpContext>;
   identity?: AppOptions['identity'];
   allowedHosts?: AppOptions['allowedHosts'];
+  onSessionActivity?: AppOptions['onSessionActivity'];
+  frames?: AppOptions['frames'];
+  oauth?: AppOptions['oauth'];
 } = {}): Promise<{ server: ReturnType<typeof createApp>; base: string }> {
   const server = createApp({
     identity: options.identity ?? { mode: 'loose', bindings: { findByTokenHash: async () => null } },
     ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
+    ...(options.onSessionActivity === undefined ? {} : { onSessionActivity: options.onSessionActivity }),
+    ...(options.frames === undefined ? {} : { frames: options.frames }),
+    ...(options.oauth === undefined ? {} : { oauth: options.oauth }),
     sessions: options.sessions ?? new TransportSessionRegistry(),
     gateway: options.gateway ?? gateway,
     catalog,
@@ -360,6 +367,190 @@ test('the protocol version is accepted from the MCP-Protocol-Version header or f
   );
   assert.equal(listed.status, 200);
   assert.equal(listed.headers.get('mcp-session-id'), null);
+
+  // The legacy revision is a supported header value too (sent after initialize).
+  const legacyHeader = await rpc(
+    base,
+    { jsonrpc: '2.0', id: 4, method: 'tools/list' },
+    undefined,
+    { 'mcp-protocol-version': '2025-11-25' },
+  );
+  assert.equal(legacyHeader.status, 200);
+
+  // A header naming a revision this server does not speak is a 400.
+  const unsupported = await rpc(
+    base,
+    { jsonrpc: '2.0', id: 5, method: 'tools/list' },
+    undefined,
+    { 'mcp-protocol-version': '1999-01-01' },
+  );
+  assert.equal(unsupported.status, 400);
+  const unsupportedBody = (await unsupported.json()) as {
+    error: { code: string; supportedVersions: string[] };
+  };
+  assert.equal(unsupportedBody.error.code, 'UNSUPPORTED_PROTOCOL_VERSION');
+  assert.deepEqual(unsupportedBody.error.supportedVersions, ['2025-11-25', '2026-07-28']);
+
+  // No header at all is still accepted.
+  const none = await rpc(base, { jsonrpc: '2.0', id: 6, method: 'tools/list' });
+  assert.equal(none.status, 200);
+});
+
+test('an unsupported MCP-Protocol-Version on a legacy session request is refused', async (t) => {
+  const sessions = new TransportSessionRegistry();
+  const { server, base } = await listen({ sessions });
+  t.after(() => server.close());
+  const session = (await rpc(base, INITIALIZE)).headers.get('mcp-session-id') ?? '';
+  const response = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session, {
+    'mcp-protocol-version': 'garbage',
+  });
+  assert.equal(response.status, 400);
+  assert.equal(
+    ((await response.json()) as { error: { code: string } }).error.code,
+    'UNSUPPORTED_PROTOCOL_VERSION',
+  );
+});
+
+test('initialize is exempt from the MCP-Protocol-Version check and still negotiates', async (t) => {
+  const realDispatcher = createMethodTable<McpContext>({ toolsList: () => ({ tools: [] }) });
+  const sessions = new TransportSessionRegistry();
+  const { server, base } = await listen({ sessions, dispatcher: realDispatcher });
+  t.after(() => server.close());
+
+  // An older client may send its own revision on initialize itself.
+  const response = await rpc(
+    base,
+    { ...INITIALIZE, params: { ...INITIALIZE.params, protocolVersion: '2025-06-18' } },
+    undefined,
+    { 'mcp-protocol-version': '2025-06-18' },
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('mcp-session-id') ?? '', /^mcp_/);
+  const body = (await response.json()) as { result: { protocolVersion: string } };
+  assert.equal(body.result.protocolVersion, '2025-11-25', 'falls back to the latest legacy revision');
+  assert.equal(sessions.size, 1);
+});
+
+test('strict mode: an unauthenticated initialize opens no transport session (probe C)', async (t) => {
+  const sessions = new TransportSessionRegistry();
+  const { server, base } = await listen({
+    sessions,
+    identity: { mode: 'strict', bindings: { findByTokenHash: async () => null } },
+  });
+  t.after(() => server.close());
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await rpc(base, INITIALIZE);
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get('mcp-session-id'), null);
+  }
+  assert.equal(sessions.size, 0);
+
+  const badToken = await rpc(base, INITIALIZE, undefined, { authorization: 'Bearer nope' });
+  assert.equal(badToken.status, 401);
+  assert.equal(sessions.size, 0);
+});
+
+test('the transport session registry is capped and refuses initialize when full', async (t) => {
+  const sessions = new TransportSessionRegistry({ maxSessions: 2 });
+  const { server, base } = await listen({ sessions });
+  t.after(() => server.close());
+
+  assert.equal((await rpc(base, INITIALIZE)).status, 200);
+  const second = await rpc(base, INITIALIZE);
+  assert.equal(second.status, 200);
+  const third = await rpc(base, INITIALIZE);
+  assert.equal(third.status, 503);
+  assert.equal(((await third.json()) as { error: { code: string } }).error.code, 'TOO_MANY_SESSIONS');
+  assert.equal(third.headers.get('mcp-session-id'), null);
+  assert.equal(sessions.size, 2);
+
+  // Freeing a slot lets the next initialize in; existing sessions keep working.
+  const freed = await fetch(`${base}/mcp`, {
+    method: 'DELETE',
+    headers: { 'mcp-session-id': second.headers.get('mcp-session-id') ?? '' },
+  });
+  assert.equal(freed.status, 204);
+  assert.equal((await rpc(base, INITIALIZE)).status, 200);
+});
+
+test('DELETE /mcp treats an empty Mcp-Session-Id like a missing one', async (t) => {
+  const { server, base } = await listen();
+  t.after(() => server.close());
+  const response = await fetch(`${base}/mcp`, { method: 'DELETE', headers: { 'mcp-session-id': '' } });
+  assert.equal(response.status, 400);
+  assert.equal(((await response.json()) as { error: { code: string } }).error.code, 'MISSING_SESSION');
+});
+
+test('session activity is reported for legacy transport sessions only', async (t) => {
+  const seen: string[] = [];
+  const { server, base } = await listen({ onSessionActivity: (transportId) => seen.push(transportId) });
+  t.after(() => server.close());
+
+  await rpc(base, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  assert.deepEqual(seen, [], 'modern requests do not touch the per-session activity map');
+
+  const init = await rpc(base, INITIALIZE);
+  const session = init.headers.get('mcp-session-id') ?? '';
+  await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session);
+  assert.deepEqual(seen, [session, session]);
+});
+
+test('protocol frames pair by a server-side request id, not the client JSON-RPC id', async (t) => {
+  const inputs: Array<{ dir: 'in' | 'out'; rid: unknown; id: unknown; mcp: unknown }> = [];
+  const { server, base } = await listen({
+    frames: {
+      recordIn: (input) => inputs.push({ dir: 'in', rid: input['rid'], id: input['id'], mcp: input['mcp'] }),
+      recordOut: (input) => inputs.push({ dir: 'out', rid: input['rid'], id: input['id'], mcp: input['mcp'] }),
+    },
+  });
+  t.after(() => server.close());
+
+  // Two modern requests with the same client key and the same JSON-RPC id.
+  await rpc(base, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  await rpc(base, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+
+  assert.equal(inputs.length, 4);
+  const [in1, out1, in2, out2] = inputs;
+  assert.equal(in1?.mcp, in2?.mcp, 'same client key');
+  assert.equal(in1?.id, in2?.id, 'same JSON-RPC id');
+  assert.match(String(in1?.rid), /^[0-9a-f-]{36}$/);
+  assert.equal(out1?.rid, in1?.rid);
+  assert.equal(out2?.rid, in2?.rid);
+  assert.notEqual(in1?.rid, in2?.rid);
+});
+
+test('strict mode: a refreshed OAuth token that has no binding is still refused with 403', async (t) => {
+  const store = new OAuthStore();
+  const { server, base } = await listen({
+    identity: {
+      mode: 'strict',
+      bindings: { findByTokenHash: async () => null },
+      oauth: { inspect: (token) => store.inspect(token), lookupBinding: () => null },
+    },
+    oauth: { store, baseUrl: 'http://127.0.0.1:8787' },
+  });
+  t.after(() => server.close());
+
+  // A grant issued before binding became mandatory carries no binding.
+  const clientId = store.register({ clientName: 'old', redirectUris: ['http://127.0.0.1:1/cb'] }).clientId;
+  const issued = store.issueTokens(clientId, null);
+  const refreshed = await fetch(`${base}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: issued.refreshToken }).toString(),
+  });
+  assert.equal(refreshed.status, 200);
+  const accessToken = ((await refreshed.json()) as { access_token: string }).access_token;
+  assert.notEqual(accessToken, issued.accessToken);
+
+  const call = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, undefined, {
+    authorization: `Bearer ${accessToken}`,
+  });
+  assert.equal(call.status, 403);
+  assert.match(call.headers.get('www-authenticate') ?? '', /^Bearer error="insufficient_scope", .*resource_metadata="/);
+  assert.equal(((await call.json()) as { error: { reason: string } }).error.reason, 'unbound_client');
 });
 
 test('_meta clientInfo is split into clientName and clientVersion on the identity', async (t) => {

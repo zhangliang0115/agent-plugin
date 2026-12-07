@@ -13,6 +13,7 @@ import {
   protectedResourceMetadata,
   type OAuthStore,
 } from './oauth.ts';
+import { isLoopbackAddress, isSameOrigin } from './tokens.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -58,6 +59,11 @@ function redirect(res: ServerResponse, location: string): void {
   res.end();
 }
 
+function header(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+
 function withQuery(base: string, params: Record<string, string>): string {
   const url = new URL(base);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -72,6 +78,31 @@ export interface OAuthHttpOptions {
   listBindings?: () => Promise<ReadonlyArray<{ id: string; label: string; agent?: string | null }>>;
   /** Validates a binding id from the form; missing or unknown ids are rejected. */
   hasBinding?: (id: string) => Promise<boolean> | boolean;
+  /**
+   * TCP peer of the request; defaults to `req.socket.remoteAddress`. Tests override it to
+   * stand in for a remote caller. The `Host` header is never used for this decision.
+   */
+  peerAddress?: (req: IncomingMessage) => string | undefined;
+}
+
+/** Endpoints that issue or exchange credentials; only a loopback TCP peer may use them. */
+const LOOPBACK_ONLY_PATHS = new Set(['/register', '/authorize', '/token']);
+
+/**
+ * Redirect URIs a client may register: `https`, or `http` on a loopback host
+ * (RFC 8252 §7.3 native-app redirects). Anything else could receive a code
+ * minted on this machine.
+ */
+export function isAllowedRedirectUri(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'https:') return true;
+  if (url.protocol !== 'http:') return false;
+  return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
 }
 
 /**
@@ -85,6 +116,22 @@ export async function handleOAuthRoutes(
   options: OAuthHttpOptions,
 ): Promise<boolean> {
   const { store, baseUrl } = options;
+
+  if (LOOPBACK_ONLY_PATHS.has(url.pathname)) {
+    const peer = options.peerAddress === undefined ? req.socket.remoteAddress : options.peerAddress(req);
+    if (!isLoopbackAddress(peer)) {
+      // Nothing about the client or the bindings is revealed to a remote peer.
+      if (url.pathname === '/authorize') {
+        sendHtml(res, 403, '<p>授权端点只接受本机（回环地址）连接。</p>');
+      } else {
+        sendJson(res, 403, {
+          error: 'access_denied',
+          error_description: 'OAuth endpoints accept loopback peers only',
+        });
+      }
+      return true;
+    }
+  }
 
   if (url.pathname === '/.well-known/oauth-protected-resource') {
     sendJson(res, 200, protectedResourceMetadata(baseUrl));
@@ -107,8 +154,11 @@ export async function handleOAuthRoutes(
     const redirectUris = Array.isArray(body.redirect_uris)
       ? body.redirect_uris.filter((uri): uri is string => typeof uri === 'string' && uri !== '')
       : [];
-    if (redirectUris.length === 0) {
-      sendJson(res, 400, { error: 'invalid_redirect_uri' });
+    if (redirectUris.length === 0 || !redirectUris.every(isAllowedRedirectUri)) {
+      sendJson(res, 400, {
+        error: 'invalid_redirect_uri',
+        error_description: 'redirect_uris must be https, or http on 127.0.0.1, localhost or [::1]',
+      });
       return true;
     }
     const client = store.register({
@@ -134,16 +184,18 @@ export async function handleOAuthRoutes(
       return true;
     }
     const bindings = options.listBindings === undefined ? [] : await options.listBindings();
+    const clientId = params['client_id'] ?? '';
     sendHtml(
       res,
       200,
       consentPage({
         clientName: verdict.clientName,
-        clientId: params['client_id'] ?? '',
+        clientId,
         redirectUri: params['redirect_uri'] ?? '',
         resource: params['resource'] ?? `${baseUrl}/mcp`,
         params,
         bindings,
+        csrfToken: store.issueConsentToken(clientId),
       }),
     );
     return true;
@@ -156,9 +208,22 @@ export async function handleOAuthRoutes(
       sendHtml(res, 400, `<p>${escapeHtml(verdict.error)}</p>`);
       return true;
     }
+    // The submit must come from the page this server rendered: same origin as the
+    // request Host, carrying the consent token issued with that page for this client.
+    if (!isSameOrigin(header(req, 'origin'), header(req, 'host'))) {
+      sendHtml(res, 403, '<p>请求来源（Origin）与本服务地址不一致，已拒绝。请在本机浏览器里重新打开授权页。</p>');
+      return true;
+    }
+    const csrfToken = params['csrf_token'] ?? '';
+    const clientId = params['client_id'] ?? '';
+    if (!store.checkConsentToken(csrfToken, clientId)) {
+      sendHtml(res, 403, '<p>CSRF 令牌缺失、无效或已过期，已拒绝。请从 MCP 客户端重新发起授权，在新打开的授权页上操作。</p>');
+      return true;
+    }
     const redirectUri = params['redirect_uri'] ?? '';
     const state = params['state'];
     if (params['decision'] !== 'allow') {
+      store.consumeConsentToken(csrfToken);
       redirect(res, withQuery(redirectUri, { error: 'access_denied', ...(state === undefined ? {} : { state }) }));
       return true;
     }
@@ -180,6 +245,7 @@ export async function handleOAuthRoutes(
       resource: params['resource'] ?? `${baseUrl}/mcp`,
       bindingId: requestedBinding,
     });
+    store.consumeConsentToken(csrfToken);
     redirect(res, withQuery(redirectUri, { code, ...(state === undefined ? {} : { state }) }));
     return true;
   }

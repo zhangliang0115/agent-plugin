@@ -62,19 +62,19 @@ repl-server --host 0.0.0.0 --allowed-hosts '*.ts.net,127.0.0.1,localhost' \
 
 严格模式（`--strict-auth`）只放行已绑定的客户端，所以严格模式下每个请求都有 binding，任务与执行会话都按 binding 归属。没有绑定的 OAuth token 返回 HTTP 403：`WWW-Authenticate: Bearer error="insufficient_scope", error_description="client binding required in strict mode"`（配了本机 OAuth 时再追加 `resource_metadata`），body 是 `{ "error": { "code": "FORBIDDEN", "reason": "unbound_client", "message": … } }`，`message` 写明需要先绑定客户端以及两种绑定办法：在 MCP 客户端里重新授权并在授权页选一个绑定，或在管理界面（`/admin`）的客户端页新建绑定、改用它的客户端 token。用 403 而不用 401，是因为 token 本身有效，缺的是权限（RFC 6750 §3.1）；401 `invalid_token` 会让客户端丢弃 token 并自动重走授权，没有可选绑定时会反复循环。宽松模式（默认，本地无授权）的行为不变。
 
-每个请求重查绑定；删除或轮换后旧会话立即 401（OAuth token 的绑定被删除时，严格模式 403，宽松模式降为 `unbound`）。OAuth access token 只在进程内有效，服务重启后客户端重新授权。
+每个请求重查绑定；删除或轮换后旧会话立即 401（OAuth token 的绑定被删除时，严格模式 403，宽松模式降为 `unbound`）。OAuth 授权持久化在 `state.db`（见 §2.1），access token 与 refresh token 有效期 365 天，服务重启后仍然有效。
 
 ### 2.1 本地 OAuth 授权
 
-服务端同时是一个最小的 OAuth 2.1 授权服务器，给 MCP 客户端提供自动认证。所有端点只对 loopback 开放，且走与 `/mcp` 相同的 Host 允许列表。
+服务端同时是一个最小的 OAuth 2.1 授权服务器，给 MCP 客户端提供自动认证。所有 OAuth 路径走与 `/mcp` 相同的 Host 允许列表；`/register`、`/authorize`（GET 与 POST）、`/token` 另外要求 TCP 对端（`remoteAddress`）是回环地址，非回环对端一律 403，不看 `Host` 头，授权页也不会把绑定列表发给它。本机反向代理（例如 Tailscale Serve）转发的请求对端是回环，照常放行；直连的远端设备不能授权，要用管理端新建的客户端 token。两个 `/.well-known/*` 元数据端点不限对端。
 
 | 端点 | 方法 | 作用 |
 |---|---|---|
 | `/.well-known/oauth-protected-resource` | GET | PRM（RFC 9728）：`resource` 为 `<base>/mcp`，`authorization_servers` 为 `<base>` |
 | `/.well-known/oauth-authorization-server` | GET | AS 元数据（RFC 8414） |
-| `/register` | POST | 动态客户端注册，返回 `client_id` |
-| `/authorize` | GET | 授权页（客户端名、redirect URI、resource） |
-| `/authorize` | POST | 允许/拒绝；允许时必须带已存在的 `binding_id`，302 回 `redirect_uri` 带 `code` 和 `state`；缺 `binding_id` 或绑定不存在返回 400 提示页，不签发授权码 |
+| `/register` | POST | 动态客户端注册，返回 `client_id`；`redirect_uris` 每一项都必须是 `https`，或主机为 `127.0.0.1`、`localhost`、`[::1]` 的 `http`（RFC 8252 §7.3），有一项不符就整体 400 `invalid_redirect_uri` |
+| `/authorize` | GET | 授权页（客户端名、redirect URI、resource），页内带服务端签发的 `csrf_token` |
+| `/authorize` | POST | 允许/拒绝；先校验 `Origin` 与 `Host` 同源、`csrf_token` 是本页签发给同一 `client_id` 且未过期的，任一不符 403；允许时还必须带已存在的 `binding_id`，302 回 `redirect_uri` 带 `code` 和 `state`；缺 `binding_id` 或绑定不存在返回 400 提示页，不签发授权码 |
 | `/token` | POST | `authorization_code` 与 `refresh_token` 两种 grant |
 
 约束：
@@ -82,6 +82,8 @@ repl-server --host 0.0.0.0 --allowed-hosts '*.ts.net,127.0.0.1,localhost' \
 - 严格与宽松模式下，`/mcp` 的 401 都带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource"`，客户端据此发现授权服务器。
 - 授权码一次性、60 秒有效，绑定 `client_id`、`redirect_uri` 和 PKCE S256 校验；`resource` 参数存在时必须等于 `<base>/mcp`。
 - 授权页列出 `client_bindings`，**必须选一个**，没有「不绑定」选项：选中的绑定随 token 生效，之后的请求拿完整 binding（配额、可见范围、默认 workspace），审计记 binding。一个绑定都没有时，「允许访问」按钮不可用，页面提示先在管理端（`/admin`）的客户端页新建绑定；「拒绝」不需要选绑定。服务端同样校验：允许时缺 `binding_id` 或绑定不存在，返回 400 提示页（写明要选绑定、没有绑定时去管理端新建），不签发授权码。绑定随后被删除时，token 在宽松模式降级为 `unbound`，在严格模式返回 403（见 §2）。
+- 授权页 CSRF：每次 GET 签发一个 64 位十六进制的 `csrf_token`，绑定该 `client_id`，10 分钟有效，只在内存里，最多同时保留 256 个；查询参数里带来的 `csrf_token` 不会回填进页面。POST 产生结果（签发授权码或拒绝）后令牌作废；被拒的提交（Origin 不符、缺绑定等）不作废，用户在同一页改正后可以再提交。POST 缺 `Origin` 也按不同源处理。
+- 回环对端、同源与 CSRF 只挡远端和跨站请求，挡不住本机进程：本机进程可以先 GET 授权页拿到令牌再提交。本机默认部署下这一点与管理端对回环自动登录的做法一致。
 - access token 与 refresh token 均为 365 天；refresh 轮换后旧 refresh 立即失效。
 - 授权写入 `state.db` 的 `oauth_authorizations`（schema v11），服务重启后仍然有效；启动时清理到期行。客户端注册（含 redirect URI）仍在内存，上限 64 个；重连的客户端重新注册、拿新的 `client_id`，旧 token 不受影响。
 - `<base>` 默认 `http://127.0.0.1:<port>`；`/authorize` 的 `<base>` 与 PRM 一致，避免 issuer 随 Host 头漂移。
@@ -126,7 +128,7 @@ repl-server --host 0.0.0.0 --allowed-hosts '*.ts.net,127.0.0.1,localhost' \
 
 **未知版本回退**：`protocolVersion` 缺失、非字符串或空字符串返回 `-32602`；其余不支持的版本按 2025-11-25 规范回退到服务端支持的最新 legacy 版本 `2025-11-25`，结果里的 `protocolVersion` 用回退值，不再返回 `-32600`。回退只适用于 `initialize`，`server/discover` 的 `_meta` 版本 pin 仍只接受 `2026-07-28`。
 
-**会话建立规则**：MCP `2026-07-28` 去掉了协议层会话与 `Mcp-Session-Id`，所以只有 legacy 客户端有传输会话。不带（或带空值）`Mcp-Session-Id` 的 `initialize` 隐式建立 legacy 传输会话，响应头返回 `Mcp-Session-Id`，之后带该头的请求沿用它（响应继续回写该头）；带了未知/过期 `Mcp-Session-Id` 返回 404，让客户端重新建连。其余不带会话头的请求都按 modern 处理：不建传输会话、响应不带 `Mcp-Session-Id`，请求作用域（`identity.mcp`，审计里的 `mcp` 字段）改用**客户端键** `ck_<32 hex>`，由认证身份（binding id、OAuth 客户端 id、全局 token 或无 token 四类之一，不含 token 原文或其哈希）加 `clientInfo.name` 做 SHA-256 派生，不含 `clientInfo.version`。同一凭据、同一客户端名的请求得到同一个键。客户端键只在宽松模式下决定归属（未绑定客户端的任务与执行会话按它归属）；严格模式只放行已绑定客户端（§2），归属一律取 binding，执行会话 key 为 `(binding, workspace)`，客户端键只作诊断与审计用。**实测依据**：Claude Code 2.1.327 的 `claude -p` 只带会话头发首个 `server/discover`，后续 `tools/list`、`tools/call` 不带会话头；严格按"首个请求必须是 discover"校验会让工具永远注册不上。协议版本可以放在 `_meta` 的 `io.modelcontextprotocol/protocolVersion`，也可以放在 `MCP-Protocol-Version` 请求头，两种都接受；只有 `server/discover` 校验 `_meta` 里的版本 pin，请求头不参与校验，也不决定 modern/legacy。`server/discover` 的 `_meta` 版本 pin 不是 `2026-07-28` 时返回 JSON-RPC `-32600`，`data.supportedVersions` 带支持列表。`GET /mcp` 保持 SSE 通道；不需要时返回 405。
+**会话建立规则**：MCP `2026-07-28` 去掉了协议层会话与 `Mcp-Session-Id`，所以只有 legacy 客户端有传输会话。不带（或带空值）`Mcp-Session-Id` 的 `initialize` 在**鉴权通过之后**隐式建立 legacy 传输会话，响应头返回 `Mcp-Session-Id`，之后带该头的请求沿用它（响应继续回写该头）；鉴权失败（401/403）不建会话。带了未知/过期 `Mcp-Session-Id` 返回 404，让客户端重新建连。同时存活的传输会话最多 1024 个，满了之后新的 `initialize` 返回 HTTP 503 `TOO_MANY_SESSIONS`，已有会话不受影响，空闲 60 分钟过期或 `DELETE` 后腾出名额。其余不带会话头的请求都按 modern 处理：不建传输会话、响应不带 `Mcp-Session-Id`，请求作用域（`identity.mcp`，审计里的 `mcp` 字段）改用**客户端键** `ck_<32 hex>`，由认证身份（binding id、OAuth 客户端 id、全局 token 或无 token 四类之一，不含 token 原文或其哈希）加 `clientInfo.name` 做 SHA-256 派生，不含 `clientInfo.version`。同一凭据、同一客户端名的请求得到同一个键。客户端键只在宽松模式下决定归属（未绑定客户端的任务与执行会话按它归属）；严格模式只放行已绑定客户端（§2），归属一律取 binding，执行会话 key 为 `(binding, workspace)`，客户端键只作诊断与审计用。**宽松模式下的风险与前提**：`clientInfo.name` 由客户端自报，所以凭据相同、自报名字相同的未绑定客户端共用任务、执行会话（沙箱变量与 `state`）和配额，例如同机两个无 token 的 Claude Code 窗口在同一 workspace 会共用一个 worker、互相覆盖变量；任何本机进程自报同名就能进入同一执行会话，知道 `taskId` 就能取回任务；不带 `clientInfo` 的请求全部落在同一个键上。这是有意接受的取舍，前提是宽松模式只面向回环部署（非回环监听必须加 `--strict-auth`，见 §1），且管理端本就对回环对端自动登录，宽松模式不是安全边界。需要隔离时用严格模式或给每个客户端建绑定。**实测依据**：Claude Code 2.1.327 的 `claude -p` 只带会话头发首个 `server/discover`，后续 `tools/list`、`tools/call` 不带会话头；严格按"首个请求必须是 discover"校验会让工具永远注册不上。协议版本可以放在 `_meta` 的 `io.modelcontextprotocol/protocolVersion`，也可以放在 `MCP-Protocol-Version` 请求头，两种都接受。请求头缺失时放行；出现但值不是本服务支持的修订（`2025-11-25`、`2026-07-28`，即 `INITIALIZE_PROTOCOL_VERSIONS`）时，在任何会话与鉴权处理之前返回 HTTP 400（`initialize` 除外：它在 body 里协商版本并按 §3.2 回退，较旧的客户端可能在 `initialize` 上就带自己的版本头），body 为 `{ "error": { "code": "UNSUPPORTED_PROTOCOL_VERSION", "message": …, "supportedVersions": [ … ] } }`。这条依据的是 2025-06-18 起的 Streamable HTTP 传输规范（对无效或不支持的该头返回 400）；2026-07-28 的 transports 页未能核对。请求头不决定 modern/legacy；`server/discover` 另外校验 `_meta` 里的版本 pin。`server/discover` 的 `_meta` 版本 pin 不是 `2026-07-28` 时返回 JSON-RPC `-32600`，`data.supportedVersions` 带支持列表。`GET /mcp` 保持 SSE 通道；不需要时返回 405。
 
 ### 3.3 `tools/list`
 
@@ -542,7 +544,7 @@ server 通过 MCP Skills 扩展（`io.modelcontextprotocol/skills`）发布自�
 
 **任务归属**：`owner = bindingId ?? mcpSessionId`，其中 `mcpSessionId` 是请求作用域。严格模式只放行已绑定客户端，owner 一律是 binding。绑定客户端按 binding 校验；以下未绑定的两种情况只出现在宽松模式：未绑定 legacy 客户端只能访问同一 `Mcp-Session-Id` 创建的任务，重连后旧任务不可见（返回 `TASK_NOT_FOUND`）；未绑定 modern 客户端按客户端键（§3.2）校验，同一凭据、同一客户端名的后续请求可以 `tasks/get` 到之前创建的任务，换凭据或换客户端名返回 `TASK_NOT_FOUND`。
 
-**`DELETE /mcp`**：只作用于 legacy 传输会话，仍必须带 `Mcp-Session-Id`（缺失 400，未知 404）；modern 客户端没有可删的会话，它的执行会话和任务只按下面的空闲计时与 task TTL 回收。删除时只销毁该传输下**未绑定**的执行会话：取消其所有在飞 eval（task 状态 `cancelled`），终止 worker/serve，删除这些执行会话的 task store，返回 204；之后这些任务 `tasks/get` / `tasks/cancel` 返回 `TASK_NOT_FOUND`。已绑定客户端的执行会话与任务属于 binding，不随传输关闭销毁。审计 `exec_end.reason = "delete"`。
+**`DELETE /mcp`**：只作用于 legacy 传输会话，仍必须带 `Mcp-Session-Id`（缺失或空值 400 `MISSING_SESSION`，与 POST 把空值当作没带一致；未知 404）；modern 客户端没有可删的会话，它的执行会话和任务只按下面的空闲计时与 task TTL 回收。删除时只销毁该传输下**未绑定**的执行会话：取消其所有在飞 eval（task 状态 `cancelled`），终止 worker/serve，删除这些执行会话的 task store，返回 204；之后这些任务 `tasks/get` / `tasks/cancel` 返回 `TASK_NOT_FOUND`。已绑定客户端的执行会话与任务属于 binding，不随传输关闭销毁。审计 `exec_end.reason = "delete"`。
 
 **空闲计时**：legacy 传输会话用 `lastRequestAt`（60min）；执行会话用 `lastEvalAt`（60min）；容量 LRU 淘汰看 `lastEvalAt`，且必须无在飞 eval 且超过 `evictIdleMs`（默认 5min）。`tasks/get` / `search_tools` 不更新 `lastEvalAt`。
 

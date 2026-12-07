@@ -51,7 +51,7 @@ Admin 走 `/admin/*`：同源 Cookie 或 Bearer `<admin-token>`，校验 Origin 
 | GET | `/categories` | 分类字典；未保存过返回内置默认（10 项），显式保存 `[]` 后返回空数组。字段与校验规则见设计 03 §九 | 同步 |
 | PUT | `/categories` | 全量替换；`If-Match` 语义同 `/tags` | 同步 |
 | GET | `/search` | 用同一检索器预览 | 同步 |
-| GET | `/clients` | 绑定列表 + 全部传输会话（含 `clientName` / `clientVersion`）+ `oauthAuthorizations`（OAuth 客户端名、`bindingId`、`createdAt`、`accessExpiresAt`、`refreshExpiresAt`）；每个绑定的 `activeSessions` 只计 15 分钟内活跃的会话，窗口由 `activeWindowMs` 回显 | 同步 |
+| GET | `/clients` | 绑定列表 + 会话列表（含 `clientName` / `clientVersion`）：存活的 legacy 传输会话（`mcp_…`），加上持有执行会话的 modern 请求作用域（`mcpSessionId` 为客户端键 `ck_…`，从执行会话补全，没有执行会话的 modern 客户端不出现）+ `oauthAuthorizations`（OAuth 客户端名、`bindingId`、`createdAt`、`accessExpiresAt`、`refreshExpiresAt`）；每个绑定的 `activeSessions` 只计 15 分钟内活跃的会话，窗口由 `activeWindowMs` 回显 | 同步 |
 | POST | `/clients` | 创建绑定并返回 token 明文；token 同时存本机 `state.db`，管理端可再次查看/复制，轮换后旧 token 立即失效 | 同步 |
 | PUT | `/clients/:id` | 默认 workspace、可见范围、配额；**销毁该 binding 的执行会话（跨传输会话）** | 同步 |
 | DELETE | `/clients/:id` | 删除绑定，token 立即失效；同样销毁该 binding 的执行会话 | 同步 |
@@ -291,6 +291,7 @@ data: {"id":"op_...","state":"ok"}
 - `/logs/frames?mcp=&id=`：请求与响应配对返回，额外支持 `tool` / `protocol` / `result` 多值筛选。
 - `/logs/payload?ref=&mode=&offset=&limit=`：入参是行上的 `argsRef`/`resultRef`/`paramsRef`/`resultTailRef` 等字段值，`mode` 取 `full|head|tail|range`；返回 `{ ref, mode, total, start, end, truncated, body }`，`body` 是 UTF-8 文本。缺参 400，越界或缺失 404（`PAYLOAD_NOT_FOUND`）。`ref` 只允许落在 `log/` 之内。
 - `/logs/media?sha=&date=`：`sha` 是 `media[].sha256`（64 位小写 hex，解码后字节的哈希），`date` 是事件 `ts` 的 UTC 日期（`YYYY-MM-DD`，即 `ts.slice(0, 10)`，不要转本地时区）。返回二进制本体，`Content-Type` 按存储扩展名给出（jpg/png/gif/webp/pdf，其余 `application/octet-stream`），带 `Cache-Control: private, max-age=86400, immutable` 与 `X-Content-Type-Options: nosniff`。`sha`、`date` 格式不合法 400（`INVALID_ARGUMENT`，不会进文件系统），文件不存在 404（`MEDIA_NOT_FOUND`）。鉴权与 `/logs/payload` 相同，只读。
+- 协议帧行（`proto_in`/`proto_out`）带 `rid`：服务端为每个 HTTP 请求生成的 UUID，请求帧与响应帧取同一个值，配对按 `rid` 进行；没有 `rid` 的旧行仍按 `(mcp, id)` 配对。共用一个客户端键的 modern 客户端会重复使用相同的 JSON-RPC `id`，所以不能只靠 `id` 配对。
 - 事件行的 `media` 字段：`tool_result` 行和协议帧行（`proto_in`/`proto_out`）在携带图片/PDF 时多一个 `media: [{ sha256, mediaType, bytes }]`，没有媒体就不带该字段。`tool_result` 取自结果顶层的 `images`/`documents`（文档按 `application/pdf` 记）；协议帧取自脱敏时被替换的 base64 块（帧里仍是 `{mimeType, bytes, sha256}`，格式不变）。字节存在 `log/payload/<日期>/media/<sha256>.<ext>`，按 sha256 去重，不受 4 KiB 内联阈值和 5 MB 渲染上限影响，随 `payload/<日期>` 目录被按天保留一并清理。媒体写失败只会让该条不出现在 `media` 里，行本身照常写入。
 - 载荷阈值（读接口的可见行为）：≤ 4 KiB 内联；更大外置，行上留 2 KiB 预览 + `sha256` + 字节数；单条 > 50 MiB 只留首尾各 1 MiB；`log/` 保留 90 天 / 2 GiB。阈值由 `core/src/audit/payload.ts` 与 `server/src/audit/retention.ts` 拥有，`doc-facts` 会比对这段文字。响应体外置后，帧行上仍保留布尔字段 `resultIsError`，列表与 `result` 筛选据此判定执行结果。
 - `/logs/stats?from=&to=&groupBy=`：工具调用量（仅 `tool_result`）、错误率、p50/p95、排队均值；响应另带 `retention`（上次清理时间、删除天数/文件数、当前 `log/` 体积）。`p50`/`p95` 是**执行时长**（`ms - queueMs`），`queueAvgMs` 单列排队，所以一个堵在闸门上的调用不会把工具本身算成慢。
