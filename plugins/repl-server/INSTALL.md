@@ -12,7 +12,7 @@
 claude plugin install repl-server@learn-ai
 ```
 
-每次会话启动时插件检查 `http://127.0.0.1:8787/health`；没在跑就从 GitHub Release 下载预构建的 `dist`（`repl-server-<版本>.tar.gz`），校验同目录的 `.sha256` 后解压到 `$CLAUDE_PLUGIN_DATA/server/<版本>/`，再以 `--strict-auth` 后台启动，然后用 HTTP 连 `/mcp`。首次连接时在 `/mcp` 面板完成一次 OAuth 授权（见 `docs/protocol.md` §2.1）。
+每次会话启动时插件检查 `http://127.0.0.1:8787/health`；没在跑就从 GitHub Release 下载预构建的 `dist`（`repl-server-<版本>.tar.gz`），校验同目录的 `.sha256` 后解压到 `$CLAUDE_PLUGIN_DATA/server/<版本>/`，再以 `--strict-auth` 后台启动，然后用 HTTP 连 `/mcp`。首次连接时在 `/mcp` 面板完成一次 OAuth 授权（见 `docs/protocol.md` §2.1）。授权页必须选择一个客户端绑定，没有「不绑定」选项；还没有绑定时，先打开 `http://127.0.0.1:8787/admin` 的客户端页新建一个，再重新发起授权。
 
 - 前置条件：Node `>= 22.19`；首次启动需要能访问 `github.com` 下载 release 资产。
 - 版本：插件的 `plugin.json` 版本与本仓库的 `server/package.json` 版本必须相同，插件据此拼 release URL；`REPL_SERVER_VERSION` 可临时覆盖。
@@ -88,4 +88,6 @@ curl -s http://127.0.0.1:8787/health
 
 - `EADDRINUSE`：端口被占用，换 `--port`。
 - 401：token 未知或已撤销；重新创建绑定。
+- 403（`unbound_client`）：严格模式下 OAuth token 没有可用的绑定（绑定已删除，或是授权页改为必选之前签发的）；在 `/mcp` 面板重新授权并在授权页选一个绑定。
+- 授权页的「允许访问」不可用，或提交后提示「必须选择一个客户端绑定」：还没有绑定或没选；先在 `http://127.0.0.1:8787/admin` 的客户端页新建绑定，回到授权页选中后再允许。
 - 管理端打不开：确认 `Host` 在 `--allowed-hosts` 里；远程访问时还要在 URL 带 `?token=<admin-token>`。

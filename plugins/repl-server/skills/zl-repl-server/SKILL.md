@@ -82,7 +82,7 @@ wait_tasks({ taskIds: ['t_...'], timeoutMs: 270000 })
 - 用 `tasks/get({ taskId })` 按 `pollIntervalMs` 轮询；它是幂等读取。终态看 `completed` / `failed` / `cancelled`，`completed.result` 是普通 `CallToolResult`。
 - `tasks/cancel({ taskId })` 做协作式中止；已结束的任务返回当前终态。`tasks/update` 不产生 `input_required`，空确认即可，一般不用调用。
 - 同一个 `t_...` 也能交给 `wait_tasks`（如果工具面里有它），但每端只用一条路径取结果，不要两边交替。
-- task 映射保留 2.5 小时，`pollIntervalMs` 默认 500ms；任务按 owner（`bindingId ?? mcpSessionId`）隔离，绑定客户端可跨传输会话和 workspace 取回，未绑定客户端随 MCP 会话。
+- task 映射保留 2.5 小时，`pollIntervalMs` 默认 500ms；任务按 owner（`bindingId ?? mcpSessionId`）隔离，绑定客户端可跨传输会话和 workspace 取回（严格鉴权只接受绑定客户端）；未绑定客户端只在宽松模式出现，legacy 随 MCP 会话，modern 随同一凭据加同一客户端名。
 
 ## 脚本库
 

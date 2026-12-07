@@ -281,8 +281,9 @@ export function authorizationServerMetadata(baseUrl: string): Record<string, unk
 
 /**
  * Consent page. Local single-user server, so the page carries the whole
- * decision: which client, where it redirects, and which binding (if any) the
- * resulting token inherits.
+ * decision: which client, where it redirects, and which binding the resulting
+ * token inherits. A binding is required; with none configured, allow is disabled
+ * and the page points at the admin UI.
  */
 export function consentPage(input: {
   clientName: string;
@@ -301,6 +302,7 @@ export function consentPage(input: {
       return `<option value="${escapeHtml(binding.id)}">${escapeHtml(binding.label)}${agent}</option>`;
     })
     .join('');
+  const hasBindings = input.bindings.length > 0;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -382,15 +384,19 @@ export function consentPage(input: {
     ${hidden}
     <div class="field">
       <label for="binding_id">绑定客户端配置</label>
-      <p class="hint">绑定后继承该客户端的配额、可见工具与默认 workspace；不绑定则以无配置身份访问。</p>
-      <select id="binding_id" name="binding_id">
-        <option value="">不绑定</option>
+      <p class="hint">${
+        hasBindings
+          ? '必须选择一个绑定：令牌继承该客户端的配额、可见工具与默认 workspace。'
+          : '还没有可选的客户端绑定。请先在管理端（/admin）的客户端页新建一个，再刷新本页。'
+      }</p>
+      <select id="binding_id" name="binding_id" required>
+        <option value="" disabled selected>请选择一个绑定</option>
         ${options}
       </select>
     </div>
     <div class="actions">
-      <button class="allow" name="decision" value="allow" type="submit">允许访问</button>
-      <button class="deny" name="decision" value="deny" type="submit">拒绝</button>
+      <button class="allow" name="decision" value="allow" type="submit"${hasBindings ? '' : ' disabled'}>允许访问</button>
+      <button class="deny" name="decision" value="deny" type="submit" formnovalidate>拒绝</button>
     </div>
   </form>
   <p class="footer">

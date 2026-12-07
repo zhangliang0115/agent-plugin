@@ -55,12 +55,12 @@ repl-server --host 0.0.0.0 --allowed-hosts '*.ts.net,127.0.0.1,localhost' \
 |---|---|---|
 | 客户端 token，命中绑定 | `bound` | `bound` |
 | OAuth access token（本机授权服务器签发），授权页选了绑定且绑定仍在 | `bound` | `bound` |
-| OAuth access token，授权时没选绑定，或绑定已删除 | `unbound` | 403 |
+| OAuth access token，绑定已删除（或授权页改为必选之前签发、当时没选绑定） | `unbound` | 403 |
 | 全局 `mcp-token` | `unbound` | 401 |
 | 无 `Authorization` | `unbound` | 401 |
 | 未知/格式错 token | 401 | 401 |
 
-严格模式（`--strict-auth`）只放行已绑定的客户端，所以严格模式下每个请求都有 binding，任务与执行会话都按 binding 归属。没有绑定的 OAuth token 返回 HTTP 403：`WWW-Authenticate: Bearer error="insufficient_scope", error_description="client binding required in strict mode"`（配了本机 OAuth 时再追加 `resource_metadata`），body 是 `{ "error": { "code": "FORBIDDEN", "reason": "unbound_client", "message": … } }`，`message` 写明需要先绑定客户端以及两种绑定办法：在 MCP 客户端里重新授权并在授权页选一个绑定，或在管理界面（`/admin`）的客户端页新建绑定、改用它的客户端 token。用 403 而不用 401，是因为 token 本身有效，缺的是权限（RFC 6750 §3.1）；401 `invalid_token` 会让客户端丢弃 token 并自动重走授权，用户再次不选绑定时会反复循环。宽松模式（默认，本地无授权）的行为不变。
+严格模式（`--strict-auth`）只放行已绑定的客户端，所以严格模式下每个请求都有 binding，任务与执行会话都按 binding 归属。没有绑定的 OAuth token 返回 HTTP 403：`WWW-Authenticate: Bearer error="insufficient_scope", error_description="client binding required in strict mode"`（配了本机 OAuth 时再追加 `resource_metadata`），body 是 `{ "error": { "code": "FORBIDDEN", "reason": "unbound_client", "message": … } }`，`message` 写明需要先绑定客户端以及两种绑定办法：在 MCP 客户端里重新授权并在授权页选一个绑定，或在管理界面（`/admin`）的客户端页新建绑定、改用它的客户端 token。用 403 而不用 401，是因为 token 本身有效，缺的是权限（RFC 6750 §3.1）；401 `invalid_token` 会让客户端丢弃 token 并自动重走授权，没有可选绑定时会反复循环。宽松模式（默认，本地无授权）的行为不变。
 
 每个请求重查绑定；删除或轮换后旧会话立即 401（OAuth token 的绑定被删除时，严格模式 403，宽松模式降为 `unbound`）。OAuth access token 只在进程内有效，服务重启后客户端重新授权。
 
@@ -74,14 +74,14 @@ repl-server --host 0.0.0.0 --allowed-hosts '*.ts.net,127.0.0.1,localhost' \
 | `/.well-known/oauth-authorization-server` | GET | AS 元数据（RFC 8414） |
 | `/register` | POST | 动态客户端注册，返回 `client_id` |
 | `/authorize` | GET | 授权页（客户端名、redirect URI、resource） |
-| `/authorize` | POST | 允许/拒绝；允许时 302 回 `redirect_uri` 带 `code` 和 `state` |
+| `/authorize` | POST | 允许/拒绝；允许时必须带已存在的 `binding_id`，302 回 `redirect_uri` 带 `code` 和 `state`；缺 `binding_id` 或绑定不存在返回 400 提示页，不签发授权码 |
 | `/token` | POST | `authorization_code` 与 `refresh_token` 两种 grant |
 
 约束：
 
 - 严格与宽松模式下，`/mcp` 的 401 都带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource"`，客户端据此发现授权服务器。
 - 授权码一次性、60 秒有效，绑定 `client_id`、`redirect_uri` 和 PKCE S256 校验；`resource` 参数存在时必须等于 `<base>/mcp`。
-- 授权页列出 `client_bindings`，选中的绑定随 token 生效：之后的请求拿完整 binding（配额、可见范围、默认 workspace），审计记 binding；不选则 `unbound`。绑定随后被删除时，token 降级为 `unbound` 而不是失效。
+- 授权页列出 `client_bindings`，**必须选一个**，没有「不绑定」选项：选中的绑定随 token 生效，之后的请求拿完整 binding（配额、可见范围、默认 workspace），审计记 binding。一个绑定都没有时，「允许访问」按钮不可用，页面提示先在管理端（`/admin`）的客户端页新建绑定；「拒绝」不需要选绑定。服务端同样校验：允许时缺 `binding_id` 或绑定不存在，返回 400 提示页（写明要选绑定、没有绑定时去管理端新建），不签发授权码。绑定随后被删除时，token 在宽松模式降级为 `unbound`，在严格模式返回 403（见 §2）。
 - access token 与 refresh token 均为 365 天；refresh 轮换后旧 refresh 立即失效。
 - 授权写入 `state.db` 的 `oauth_authorizations`（schema v11），服务重启后仍然有效；启动时清理到期行。客户端注册（含 redirect URI）仍在内存，上限 64 个；重连的客户端重新注册、拿新的 `client_id`，旧 token 不受影响。
 - `<base>` 默认 `http://127.0.0.1:<port>`；`/authorize` 的 `<base>` 与 PRM 一致，避免 issuer 随 Host 头漂移。

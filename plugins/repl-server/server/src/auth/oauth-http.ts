@@ -68,9 +68,9 @@ export interface OAuthHttpOptions {
   store: OAuthStore;
   /** Origin the client used, e.g. `http://127.0.0.1:8787`. */
   baseUrl: string;
-  /** Bindings offered on the consent page; the chosen one is inherited by the token. */
+  /** Bindings offered on the consent page; one must be chosen and the token inherits it. */
   listBindings?: () => Promise<ReadonlyArray<{ id: string; label: string; agent?: string | null }>>;
-  /** Validates a binding id from the form; unknown ids are rejected. */
+  /** Validates a binding id from the form; missing or unknown ids are rejected. */
   hasBinding?: (id: string) => Promise<boolean> | boolean;
 }
 
@@ -162,20 +162,23 @@ export async function handleOAuthRoutes(
       redirect(res, withQuery(redirectUri, { error: 'access_denied', ...(state === undefined ? {} : { state }) }));
       return true;
     }
+    // A token is always issued for a binding: no code without a known one.
     const requestedBinding = params['binding_id'] ?? '';
-    if (requestedBinding !== '') {
-      const valid = options.hasBinding === undefined ? false : await options.hasBinding(requestedBinding);
-      if (!valid) {
-        sendHtml(res, 400, `<p>Unknown binding: ${escapeHtml(requestedBinding)}</p>`);
-        return true;
-      }
+    if (requestedBinding === '') {
+      sendHtml(res, 400, bindingErrorPage('必须选择一个客户端绑定才能完成授权。'));
+      return true;
+    }
+    const valid = options.hasBinding === undefined ? false : await options.hasBinding(requestedBinding);
+    if (!valid) {
+      sendHtml(res, 400, bindingErrorPage(`客户端绑定不存在：${requestedBinding}。`));
+      return true;
     }
     const code = store.issueCode({
       clientId: params['client_id'] ?? '',
       redirectUri,
       codeChallenge: params['code_challenge'] ?? '',
       resource: params['resource'] ?? `${baseUrl}/mcp`,
-      bindingId: requestedBinding === '' ? null : requestedBinding,
+      bindingId: requestedBinding,
     });
     redirect(res, withQuery(redirectUri, { code, ...(state === undefined ? {} : { state }) }));
     return true;
@@ -245,6 +248,15 @@ function validateAuthorize(
     return { error: `resource must be ${baseUrl}/mcp`, clientName: client.clientName };
   }
   return { clientName: client.clientName };
+}
+
+/** 400 body for a consent submit without a usable binding: what is wrong and how to fix it. */
+function bindingErrorPage(problem: string): string {
+  return (
+    `<p>${escapeHtml(problem)}</p>` +
+    '<p>请返回授权页，在「绑定客户端配置」里选择一个绑定后再点「允许访问」。' +
+    '还没有绑定时，先在管理端（/admin）的客户端页新建一个，再重新发起授权。</p>'
+  );
 }
 
 function escapeHtml(value: string): string {
