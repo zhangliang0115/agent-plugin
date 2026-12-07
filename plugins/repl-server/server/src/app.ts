@@ -240,7 +240,8 @@ export function createApp(options: AppOptions): Server {
       // Only legacy clients have a transport session (MCP 2026-07-28 retired
       // `Mcp-Session-Id`): `initialize` opens one, a session header resumes one.
       // Every other request is modern: no session is created or echoed, and its
-      // scope is the client key derived from the resolved identity below.
+      // scope is the client key derived from the resolved identity below. Strict
+      // mode admits only bound clients, so there ownership is the binding.
       let legacySession: TransportSession | null = null;
       if (requestedId !== undefined) {
         legacySession = await options.sessions.touch(requestedId);

@@ -68,7 +68,8 @@ export type IdentityFailureReason =
   | 'missing_token'
   | 'malformed_token'
   | 'unknown_token'
-  | 'global_token_disabled';
+  | 'global_token_disabled'
+  | 'unbound_client';
 
 export interface IdentityAllowed {
   ok: true;
@@ -83,12 +84,24 @@ export interface IdentityAllowed {
   oauthClientId?: string;
 }
 
+/**
+ * 401 for a missing or invalid credential; 403 (`insufficient_scope`, RFC 6750 §3.1) for a
+ * valid OAuth token that has no client binding while strict mode requires one.
+ */
 export interface IdentityDenied {
   ok: false;
-  status: 401;
-  error: { code: 'UNAUTHORIZED'; message: string; reason: IdentityFailureReason };
+  status: 401 | 403;
+  error: { code: 'UNAUTHORIZED' | 'FORBIDDEN'; message: string; reason: IdentityFailureReason };
   wwwAuthenticate: string;
 }
+
+/** Body message for {@link IdentityFailureReason} `unbound_client`: what is missing and how to bind. */
+export const BINDING_REQUIRED_MESSAGE =
+  'strict auth requires a client binding, and this OAuth token has none (it was authorized ' +
+  'without choosing a binding, or its binding was deleted). Bind the client in one of two ways: ' +
+  're-run authorization from the MCP client and choose a binding on the consent page; or create ' +
+  'a client binding on the clients tab of the admin UI (/admin) and send its client token as ' +
+  '"Authorization: Bearer <client-token>".';
 
 export type IdentityOutcome = IdentityAllowed | IdentityDenied;
 
@@ -98,9 +111,13 @@ export type IdentityOutcome = IdentityAllowed | IdentityDenied;
  * | Authorization | loose | strict |
  * |---|---|---|
  * | client token matching a binding | bound | bound |
+ * | OAuth token with a live binding | bound | bound |
+ * | OAuth token without a binding (none chosen, or deleted) | unbound | 403 |
  * | global `mcp-token` | unbound | 401 |
  * | none | unbound | 401 |
  * | unknown / malformed token | 401 | 401 |
+ *
+ * So in strict mode every allowed request is bound.
  */
 export async function resolveIdentity(
   request: IdentityRequest,
@@ -147,8 +164,8 @@ export async function resolveIdentity(
   if (binding === null || binding === undefined || typeof binding.id !== 'string' || binding.id === '') {
     const oauth = config.oauth?.inspect(bearer.token);
     if (oauth !== undefined) {
-      // The consent page may have attached a binding; a deleted binding degrades
-      // to unbound rather than rejecting a token the client still holds.
+      // The consent page may have attached a binding. Without a live one the token
+      // is unbound: accepted in loose mode, refused with 403 in strict mode.
       if (oauth.bindingId !== null && config.oauth?.lookupBinding !== undefined) {
         const bound = await config.oauth.lookupBinding(oauth.bindingId);
         if (bound !== null && bound !== undefined && typeof bound.id === 'string' && bound.id !== '') {
@@ -163,6 +180,7 @@ export async function resolveIdentity(
           });
         }
       }
+      if (mode === 'strict') return denyUnbound();
       return allow({
         identity: 'unbound',
         binding: null,
@@ -204,10 +222,13 @@ async function findBinding(
 export const CLIENT_KEY_PREFIX = 'ck_';
 
 /**
- * Stable per-request key for a modern (`server/discover`) request, which carries no
- * `Mcp-Session-Id` (MCP 2026-07-28). It stands where the transport-session id stands for
- * legacy clients: `RequestIdentity.mcp`, so it is the task and execution-session owner of
- * an unbound client.
+ * Scope of a modern (`server/discover`) request, which carries no `Mcp-Session-Id`
+ * (MCP 2026-07-28). It stands where the transport-session id stands for legacy clients:
+ * `RequestIdentity.mcp`.
+ *
+ * Ownership only depends on it in loose mode (no auth), where it is the task and
+ * execution-session owner of an unbound client. Strict mode admits only bound clients,
+ * whose owner is the binding; there the key is diagnostic only.
  *
  * Inputs: the credential class (binding id, OAuth client id, global token, or none) and
  * `clientInfo.name`. The version is left out so a client upgrade keeps its tasks; an OAuth
@@ -260,6 +281,20 @@ function allow(
   >,
 ): IdentityAllowed {
   return { ok: true, ...fields };
+}
+
+/**
+ * Strict mode, valid OAuth token, no binding. `error_description` stays printable ASCII
+ * without quotes or backslashes (RFC 6750 §3); the how-to-bind text is in the body.
+ */
+function denyUnbound(): IdentityDenied {
+  return {
+    ok: false,
+    status: 403,
+    error: { code: 'FORBIDDEN', message: BINDING_REQUIRED_MESSAGE, reason: 'unbound_client' },
+    wwwAuthenticate:
+      'Bearer error="insufficient_scope", error_description="client binding required in strict mode"',
+  };
 }
 
 function deny(reason: IdentityFailureReason, message: string): IdentityDenied {

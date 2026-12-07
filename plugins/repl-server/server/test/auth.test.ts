@@ -515,7 +515,20 @@ test('identity: an OAuth token inherits the binding chosen on the consent page',
   }
 });
 
-test('identity: a deleted binding degrades an OAuth token to unbound', async () => {
+
+// --- strict mode requires a binding ----------------------------------------
+
+function assertBindingRequired(outcome: IdentityOutcome): void {
+  const denied = assertIdentityDenied(outcome);
+  assert.equal(denied.status, 403);
+  assert.equal(denied.error.code, 'FORBIDDEN');
+  assert.equal(denied.error.reason, 'unbound_client');
+  assert.match(denied.error.message, /binding/);
+  assert.match(denied.wwwAuthenticate, /^Bearer error="insufficient_scope", error_description="[ -~]+"$/);
+  assert.ok(!/["\\]/.test(denied.wwwAuthenticate.slice('Bearer error="insufficient_scope", error_description="'.length, -1)));
+}
+
+test('identity: strict mode rejects an OAuth token whose binding was deleted', async () => {
   const config = {
     mode: 'strict' as const,
     globalToken: null,
@@ -525,30 +538,50 @@ test('identity: a deleted binding degrades an OAuth token to unbound', async () 
       lookupBinding: () => null,
     },
   };
-  const outcome = await resolveIdentity({ authorization: 'Bearer at_x' }, config);
-  assert.equal(outcome.ok, true);
-  if (outcome.ok) {
-    assert.equal(outcome.identity, 'unbound');
-    assert.equal(outcome.binding, null);
-    assert.equal(outcome.reason, 'oauth_token');
-  }
+  assertBindingRequired(await resolveIdentity({ authorization: 'Bearer at_x' }, config));
 });
 
-test('identity: an unbound OAuth token still passes strict mode', async () => {
+test('identity: strict mode rejects an OAuth token authorized without a binding', async () => {
   const config = {
     mode: 'strict' as const,
     globalToken: null,
     bindings: { findByToken: () => null },
     oauth: { inspect: () => ({ clientId: 'oauth-client', bindingId: null }) },
   };
-  const outcome = await resolveIdentity({ authorization: 'Bearer at_free' }, config);
-  assert.equal(outcome.ok, true);
-  if (outcome.ok) {
-    assert.equal(outcome.identity, 'unbound');
-    assert.equal(outcome.reason, 'oauth_token');
-  }
+  assertBindingRequired(await resolveIdentity({ authorization: 'Bearer at_free' }, config));
 });
 
+test('identity: loose mode keeps unbound OAuth tokens, including a deleted binding', async () => {
+  const unboundToken = await resolveIdentity(
+    { authorization: 'Bearer at_free' },
+    {
+      mode: 'loose',
+      globalToken: null,
+      bindings: { findByToken: () => null },
+      oauth: { inspect: () => ({ clientId: 'oauth-client', bindingId: null }) },
+    },
+  );
+  const free = assertAllowed(unboundToken);
+  assert.equal(free.identity, 'unbound');
+  assert.equal(free.reason, 'oauth_token');
+
+  const degraded = assertAllowed(
+    await resolveIdentity(
+      { authorization: 'Bearer at_x' },
+      {
+        mode: 'loose',
+        globalToken: null,
+        bindings: { findByToken: () => null },
+        oauth: {
+          inspect: () => ({ clientId: 'oauth-client', bindingId: 'cb_gone' }),
+          lookupBinding: () => null,
+        },
+      },
+    ),
+  );
+  assert.equal(degraded.identity, 'unbound');
+  assert.equal(degraded.binding, null);
+});
 // --- derived client key (modern requests carry no Mcp-Session-Id) -----------
 
 test('identity: clientKeyFor is stable per credential and client name and never embeds the token', async () => {

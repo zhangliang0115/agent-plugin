@@ -54,12 +54,15 @@ repl-server --host 0.0.0.0 --allowed-hosts '*.ts.net,127.0.0.1,localhost' \
 | 请求头 | 宽松（默认） | 严格 |
 |---|---|---|
 | 客户端 token，命中绑定 | `bound` | `bound` |
-| OAuth access token（本机授权服务器签发） | `unbound` | `unbound` |
+| OAuth access token（本机授权服务器签发），授权页选了绑定且绑定仍在 | `bound` | `bound` |
+| OAuth access token，授权时没选绑定，或绑定已删除 | `unbound` | 403 |
 | 全局 `mcp-token` | `unbound` | 401 |
 | 无 `Authorization` | `unbound` | 401 |
 | 未知/格式错 token | 401 | 401 |
 
-每个请求重查绑定；删除或轮换后旧会话立即 401。OAuth access token 只在进程内有效，服务重启后客户端重新授权。
+严格模式（`--strict-auth`）只放行已绑定的客户端，所以严格模式下每个请求都有 binding，任务与执行会话都按 binding 归属。没有绑定的 OAuth token 返回 HTTP 403：`WWW-Authenticate: Bearer error="insufficient_scope", error_description="client binding required in strict mode"`（配了本机 OAuth 时再追加 `resource_metadata`），body 是 `{ "error": { "code": "FORBIDDEN", "reason": "unbound_client", "message": … } }`，`message` 写明需要先绑定客户端以及两种绑定办法：在 MCP 客户端里重新授权并在授权页选一个绑定，或在管理界面（`/admin`）的客户端页新建绑定、改用它的客户端 token。用 403 而不用 401，是因为 token 本身有效，缺的是权限（RFC 6750 §3.1）；401 `invalid_token` 会让客户端丢弃 token 并自动重走授权，用户再次不选绑定时会反复循环。宽松模式（默认，本地无授权）的行为不变。
+
+每个请求重查绑定；删除或轮换后旧会话立即 401（OAuth token 的绑定被删除时，严格模式 403，宽松模式降为 `unbound`）。OAuth access token 只在进程内有效，服务重启后客户端重新授权。
 
 ### 2.1 本地 OAuth 授权
 
@@ -123,7 +126,7 @@ repl-server --host 0.0.0.0 --allowed-hosts '*.ts.net,127.0.0.1,localhost' \
 
 **未知版本回退**：`protocolVersion` 缺失、非字符串或空字符串返回 `-32602`；其余不支持的版本按 2025-11-25 规范回退到服务端支持的最新 legacy 版本 `2025-11-25`，结果里的 `protocolVersion` 用回退值，不再返回 `-32600`。回退只适用于 `initialize`，`server/discover` 的 `_meta` 版本 pin 仍只接受 `2026-07-28`。
 
-**会话建立规则**：MCP `2026-07-28` 去掉了协议层会话与 `Mcp-Session-Id`，所以只有 legacy 客户端有传输会话。不带（或带空值）`Mcp-Session-Id` 的 `initialize` 隐式建立 legacy 传输会话，响应头返回 `Mcp-Session-Id`，之后带该头的请求沿用它（响应继续回写该头）；带了未知/过期 `Mcp-Session-Id` 返回 404，让客户端重新建连。其余不带会话头的请求都按 modern 处理：不建传输会话、响应不带 `Mcp-Session-Id`，请求作用域（`identity.mcp`，审计里的 `mcp` 字段）改用**客户端键** `ck_<32 hex>`，由认证身份（binding id、OAuth 客户端 id、全局 token 或无 token 四类之一，不含 token 原文或其哈希）加 `clientInfo.name` 做 SHA-256 派生，不含 `clientInfo.version`。同一凭据、同一客户端名的请求得到同一个键。**实测依据**：Claude Code 2.1.327 的 `claude -p` 只带会话头发首个 `server/discover`，后续 `tools/list`、`tools/call` 不带会话头；严格按"首个请求必须是 discover"校验会让工具永远注册不上。协议版本可以放在 `_meta` 的 `io.modelcontextprotocol/protocolVersion`，也可以放在 `MCP-Protocol-Version` 请求头，两种都接受；只有 `server/discover` 校验 `_meta` 里的版本 pin，请求头不参与校验，也不决定 modern/legacy。`server/discover` 的 `_meta` 版本 pin 不是 `2026-07-28` 时返回 JSON-RPC `-32600`，`data.supportedVersions` 带支持列表。`GET /mcp` 保持 SSE 通道；不需要时返回 405。
+**会话建立规则**：MCP `2026-07-28` 去掉了协议层会话与 `Mcp-Session-Id`，所以只有 legacy 客户端有传输会话。不带（或带空值）`Mcp-Session-Id` 的 `initialize` 隐式建立 legacy 传输会话，响应头返回 `Mcp-Session-Id`，之后带该头的请求沿用它（响应继续回写该头）；带了未知/过期 `Mcp-Session-Id` 返回 404，让客户端重新建连。其余不带会话头的请求都按 modern 处理：不建传输会话、响应不带 `Mcp-Session-Id`，请求作用域（`identity.mcp`，审计里的 `mcp` 字段）改用**客户端键** `ck_<32 hex>`，由认证身份（binding id、OAuth 客户端 id、全局 token 或无 token 四类之一，不含 token 原文或其哈希）加 `clientInfo.name` 做 SHA-256 派生，不含 `clientInfo.version`。同一凭据、同一客户端名的请求得到同一个键。客户端键只在宽松模式下决定归属（未绑定客户端的任务与执行会话按它归属）；严格模式只放行已绑定客户端（§2），归属一律取 binding，执行会话 key 为 `(binding, workspace)`，客户端键只作诊断与审计用。**实测依据**：Claude Code 2.1.327 的 `claude -p` 只带会话头发首个 `server/discover`，后续 `tools/list`、`tools/call` 不带会话头；严格按"首个请求必须是 discover"校验会让工具永远注册不上。协议版本可以放在 `_meta` 的 `io.modelcontextprotocol/protocolVersion`，也可以放在 `MCP-Protocol-Version` 请求头，两种都接受；只有 `server/discover` 校验 `_meta` 里的版本 pin，请求头不参与校验，也不决定 modern/legacy。`server/discover` 的 `_meta` 版本 pin 不是 `2026-07-28` 时返回 JSON-RPC `-32600`，`data.supportedVersions` 带支持列表。`GET /mcp` 保持 SSE 通道；不需要时返回 405。
 
 ### 3.3 `tools/list`
 
@@ -269,10 +272,10 @@ server 通过 MCP Skills 扩展（`io.modelcontextprotocol/skills`）发布自�
 - `activateOnSuccess` 目标版本必须是 draft；同步和异步都支持：成功 settle 时在写入 `script_runs` 的同一事务里激活，失败保持 draft；settle 时版本已非 draft（被并发激活/归档）则不改状态、执行结果仍正常返回并记录实际状态；激活不检查调用方是否为创建人。成功后该版本变为 active、旧 active 变为 superseded。
 - `run_script` 每次执行都会归档到 `script_runs`（保留 90 天）：成功的 code 模式保存源码，脚本模式保存 `scriptId` / `scriptVersion` / `scriptMode` / `args`，并把 `args` 的 JSON 摘要写入 `args_preview`（上限 512 字符）；摘要先脱敏再截断，完整 `args` 仍按原文存 `args_json`（已知风险）。`eval_start` / `eval_end` / `async_dispatch` 的 `argsPreview` 同样是脱敏值；扫描到疑似密钥时另带 `secretWarnings`（按 `field` / `kind` / `severity` / `count` 聚合，不含原文），只作提示，不阻断执行。归档写失败只记日志，不回滚执行结果。
 - `timeout`：可选，正整数毫秒；省略表示不设截止时间（同步与 `async: true` 相同），没有默认值。显式值超过 L2 上限时**钳到上限**而不是报错：同步 600000，`async: true` 7200000。单次同步执行切片仍受 L0（5s）保护，超时会终止该切片。0、负数或非有限值返回 `INVALID_ARGUMENT`。
-- `workspace` 取 realpath 后参与执行会话 key：已绑定客户端按 `(binding, workspace)` 识别，跨传输会话复用；未绑定客户端按 `(请求作用域, workspace)` 识别，legacy 的作用域是 `Mcp-Session-Id`，modern 的是客户端键（§3.2），所以同一凭据、同一客户端名的 modern 请求跨请求共用执行会话。换 workspace 新建执行会话，变量与 `state` 不继承。
+- `workspace` 取 realpath 后参与执行会话 key：已绑定客户端按 `(binding, workspace)` 识别，跨传输会话复用；未绑定客户端（只在宽松模式下存在，严格模式拒绝，见 §2）按 `(请求作用域, workspace)` 识别，legacy 的作用域是 `Mcp-Session-Id`，modern 的是客户端键（§3.2），所以同一凭据、同一客户端名的 modern 请求跨请求共用执行会话。换 workspace 新建执行会话，变量与 `state` 不继承。
 - `visibleTools` 内置工具用裸名，MCP 工具用 `<server>.<tool>`；只收窄，不放大。
 
-**workspace 数量配额**：现代协议无传输会话，按 MCP 会话的 workspace 配额已移除；未绑定客户端以请求作用域（legacy 传输 id，或 modern 客户端键）作为 owner 参与 binding 级配额；共用一个客户端键的 modern 客户端共用这一份配额。
+**workspace 数量配额**：现代协议无传输会话，按 MCP 会话的 workspace 配额已移除；宽松模式下，未绑定客户端以请求作用域（legacy 传输 id，或 modern 客户端键）作为 owner 参与 binding 级配额，共用一个客户端键的 modern 客户端共用这一份配额；严格模式下配额只按 binding 计。
 
 ### `search_tools`
 
@@ -357,7 +360,7 @@ server 通过 MCP Skills 扩展（`io.modelcontextprotocol/skills`）发布自�
 }
 ```
 
-- `taskIds` 必填，1 个或多个，元素是 `run_script` 异步回执里的 `t_...`（不是 core 内部的 eval 任务 id）：只等这些任务，没有按 owner 全量收取的兜底，所以正常调用不会误取别人的任务。owner 是 `bindingId ?? mcpSessionId`：已绑定客户端跨传输会话、跨 workspace 可见（同一 binding 下的多个项目共用一个 owner，知道 `taskId` 即可收取，属有意决策，与 `tasks/get` 同作用域）；未绑定客户端随请求作用域隔离（legacy 为传输 id，modern 为客户端键）。
+- `taskIds` 必填，1 个或多个，元素是 `run_script` 异步回执里的 `t_...`（不是 core 内部的 eval 任务 id）：只等这些任务，没有按 owner 全量收取的兜底，所以正常调用不会误取别人的任务。owner 是 `bindingId ?? mcpSessionId`：已绑定客户端跨传输会话、跨 workspace 可见（同一 binding 下的多个项目共用一个 owner，知道 `taskId` 即可收取，属有意决策，与 `tasks/get` 同作用域）；未绑定客户端（只在宽松模式下存在）随请求作用域隔离（legacy 为传输 id，modern 为客户端键）。
 - 任一个 `taskId` 未知、已过期或属于其他 owner，整次调用返回工具层错误 `TASK_NOT_FOUND`、`isError: true`，不会走 gateway，也不会消耗其它结果。
 - 事件里的 `taskId` 改写回对应的 `t_...`，`evalId` 仍是执行会话内的数字 id。
 - 事件额外带 `runId`；脚本执行还带 `entryMode`、`scriptId`、`scriptVersion`、`scriptMode`、`argsPreview`（code 模式没有后五项）。`argsPreview` 是 `args` 的 JSON 摘要，上限 512 字符；完整参数只留在 `script_runs.args_json`。
@@ -537,7 +540,7 @@ server 通过 MCP Skills 扩展（`io.modelcontextprotocol/skills`）发布自�
 
 **命名两层，同时存在**：协议/模型层的规范名是 `<server>.<tool>`（`search_tools`、`describe_tools`、`visibleTools`）；脚本内访问器是 `tools.mcp.<server>.<tool>`。两者不互相替代。
 
-**任务归属**：`owner = bindingId ?? mcpSessionId`，其中 `mcpSessionId` 是请求作用域。绑定客户端按 binding 校验；未绑定 legacy 客户端只能访问同一 `Mcp-Session-Id` 创建的任务，重连后旧任务不可见（返回 `TASK_NOT_FOUND`）；未绑定 modern 客户端按客户端键（§3.2）校验，同一凭据、同一客户端名的后续请求可以 `tasks/get` 到之前创建的任务，换凭据或换客户端名返回 `TASK_NOT_FOUND`。
+**任务归属**：`owner = bindingId ?? mcpSessionId`，其中 `mcpSessionId` 是请求作用域。严格模式只放行已绑定客户端，owner 一律是 binding。绑定客户端按 binding 校验；以下未绑定的两种情况只出现在宽松模式：未绑定 legacy 客户端只能访问同一 `Mcp-Session-Id` 创建的任务，重连后旧任务不可见（返回 `TASK_NOT_FOUND`）；未绑定 modern 客户端按客户端键（§3.2）校验，同一凭据、同一客户端名的后续请求可以 `tasks/get` 到之前创建的任务，换凭据或换客户端名返回 `TASK_NOT_FOUND`。
 
 **`DELETE /mcp`**：只作用于 legacy 传输会话，仍必须带 `Mcp-Session-Id`（缺失 400，未知 404）；modern 客户端没有可删的会话，它的执行会话和任务只按下面的空闲计时与 task TTL 回收。删除时只销毁该传输下**未绑定**的执行会话：取消其所有在飞 eval（task 状态 `cancelled`），终止 worker/serve，删除这些执行会话的 task store，返回 204；之后这些任务 `tasks/get` / `tasks/cancel` 返回 `TASK_NOT_FOUND`。已绑定客户端的执行会话与任务属于 binding，不随传输关闭销毁。审计 `exec_end.reason = "delete"`。
 

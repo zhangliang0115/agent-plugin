@@ -29,7 +29,8 @@ export type TaskStatus = TaskSnapshot['status'];
 /**
  * Task ownership: a bound client's binding id; otherwise the request scope, which is the
  * legacy transport-session id or, for a modern request, the derived client key
- * (`clientKeyFor` in `auth/identity.ts`).
+ * (`clientKeyFor` in `auth/identity.ts`). Strict mode admits only bound clients, so there
+ * the owner is always the binding.
  */
 export function ownerOf(identity: RequestIdentity): string {
   return identity.binding ?? identity.mcp;
@@ -132,8 +133,9 @@ export interface McpTaskStoreOptions {
  * Process-level index from the client-visible `mcpTaskId` to the core-owned `evalTaskId`.
  * Core keeps the results; this store keeps only the mapping and its TTL. A binding may see its
  * tasks from a reconnected transport session; an unbound legacy client is limited to the MCP
- * session that created them, and an unbound modern client to its client key (same credential
- * and client name). The owner check enforces both.
+ * session that created them, and an unbound modern client (loose mode only; strict mode
+ * rejects unbound clients) to its client key (same credential and client name). The owner
+ * check enforces both.
  */
 export class McpTaskStore {
   private readonly byId = new Map<string, McpTaskRecord>();

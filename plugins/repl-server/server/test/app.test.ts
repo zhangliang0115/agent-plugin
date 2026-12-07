@@ -170,7 +170,73 @@ test('legacy initialize opens an implicit session and later requests reuse it', 
   assert.equal(sessions.size, 1);
 });
 
-test('unbound modern requests share an owner key derived from the credential and client name', async (t) => {
+/** Strict identity whose OAuth token may or may not carry a binding. */
+function strictOAuthIdentity(): AppOptions['identity'] {
+  return {
+    mode: 'strict',
+    bindings: { findByTokenHash: async () => null },
+    oauth: {
+      inspect: (token: string) =>
+        token === 'at_bound'
+          ? { clientId: 'oauth-client', bindingId: 'cb_oauth' }
+          : token === 'at_free'
+            ? { clientId: 'oauth-client', bindingId: null }
+            : undefined,
+      lookupBinding: (id: string) => (id === 'cb_oauth' ? { id } : null),
+    },
+  };
+}
+
+test('strict mode rejects an unbound modern request with 403 and says how to bind', async (t) => {
+  const { server, base } = await listen({ identity: strictOAuthIdentity() });
+  t.after(() => server.close());
+
+  const response = await rpc(
+    base,
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'run_script', arguments: {} } },
+    undefined,
+    { authorization: 'Bearer at_free' },
+  );
+  assert.equal(response.status, 403);
+  assert.equal(response.headers.get('mcp-session-id'), null);
+  assert.match(response.headers.get('www-authenticate') ?? '', /^Bearer error="insufficient_scope"/);
+  const body = (await response.json()) as { error: { code: string; reason: string; message: string } };
+  assert.equal(body.error.code, 'FORBIDDEN');
+  assert.equal(body.error.reason, 'unbound_client');
+  assert.match(body.error.message, /binding/);
+});
+
+test('strict mode: a bound modern task created by one request resolves from the next', async (t) => {
+  let next = 0;
+  const tasks = new McpTaskStore({ idFactory: () => `t_${(next += 1)}` });
+  const taskDispatcher = new JsonRpcDispatcher<McpContext>();
+  taskDispatcher.register('tools/call', (_params, context) =>
+    context.tasks.create(ownerOf(context.identity), 'ev_1'),
+  );
+  taskDispatcher.register('tasks/get', (params, context) =>
+    context.tasks.resolve(ownerOf(context.identity), String((params as { taskId?: unknown }).taskId)),
+  );
+  const { server, base } = await listen({ tasks, dispatcher: taskDispatcher, identity: strictOAuthIdentity() });
+  t.after(() => server.close());
+  const auth = { authorization: 'Bearer at_bound' };
+
+  const created = await rpc(
+    base,
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'run_script', arguments: {} } },
+    undefined,
+    auth,
+  );
+  assert.equal(created.headers.get('mcp-session-id'), null);
+  const taskId = ((await created.json()) as { result: { taskId: string } }).result.taskId;
+  assert.equal(tasks.get(taskId)?.owner, 'cb_oauth');
+
+  const polled = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tasks/get', params: { taskId } }, undefined, auth);
+  const body = (await polled.json()) as { result?: { evalTaskId: string }; error?: unknown };
+  assert.equal(body.error, undefined);
+  assert.equal(body.result?.evalTaskId, 'ev_1');
+});
+
+test('loose mode: unbound modern requests share an owner key derived from the credential and client name', async (t) => {
   const { server, base } = await listen({
     identity: { mode: 'loose', globalToken: 'global-secret', bindings: { findByTokenHash: async () => null } },
   });
@@ -208,7 +274,7 @@ test('unbound modern requests share an owner key derived from the credential and
   assert.ok(!global.mcp.includes('global-secret'));
 });
 
-test('an unbound modern task created by one request resolves from the next', async (t) => {
+test('loose mode: an unbound modern task created by one request resolves from the next', async (t) => {
   let next = 0;
   const tasks = new McpTaskStore({ idFactory: () => `t_${(next += 1)}` });
   const taskDispatcher = new JsonRpcDispatcher<McpContext>();
