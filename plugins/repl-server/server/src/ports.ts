@@ -31,7 +31,10 @@ export interface RequestIdentity {
   binding: string | null;
   /** Self-reported `name/version` label; display only. */
   client: string;
-  /** Parsed `clientInfo.name`; display only, empty when unreported. */
+  /**
+   * Parsed `clientInfo.name`, empty when unreported. Displayed in audit; in loose mode it is
+   * also an input of the modern client key in `mcp`, so it affects unbound ownership.
+   */
   clientName?: string;
   /** Parsed `clientInfo.version`; display only, empty when unreported. */
   clientVersion?: string;

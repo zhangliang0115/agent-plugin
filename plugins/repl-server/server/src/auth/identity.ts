@@ -41,9 +41,16 @@ export type ClientBindingLookup = TokenHashLookup | TokenLookup;
 
 export interface IdentityRequest {
   authorization?: string | null;
-  /** Client-reported `clientInfo` label (`name/version`); audit display only, never identity. */
+  /**
+   * Client-reported `clientInfo` label (`name/version`). Never authenticates anyone; used for
+   * audit display only.
+   */
   client?: string;
-  /** Parsed `clientInfo.name`; audit display only. */
+  /**
+   * Parsed `clientInfo.name`. Never authenticates anyone. Shown in audit, and in loose mode
+   * also an input of the modern client key ({@link clientKeyFor}), so unbound clients with the
+   * same credential and the same self-reported name share an owner.
+   */
   clientName?: string;
   /** Parsed `clientInfo.version`; empty when the client reported none. */
   clientVersion?: string;
@@ -101,7 +108,8 @@ export const BINDING_REQUIRED_MESSAGE =
   'without choosing a binding, or its binding was deleted). Bind the client in one of two ways: ' +
   're-run authorization from the MCP client and choose a binding on the consent page; or create ' +
   'a client binding on the clients tab of the admin UI (/admin) and send its client token as ' +
-  '"Authorization: Bearer <client-token>".';
+  '"Authorization: Bearer <client-token>". OAuth authorization only accepts loopback ' +
+  'connections, so remote clients connecting directly can only use a client token.';
 
 export type IdentityOutcome = IdentityAllowed | IdentityDenied;
 

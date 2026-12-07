@@ -524,6 +524,8 @@ function assertBindingRequired(outcome: IdentityOutcome): void {
   assert.equal(denied.error.code, 'FORBIDDEN');
   assert.equal(denied.error.reason, 'unbound_client');
   assert.match(denied.error.message, /binding/);
+  // OAuth only works from loopback, so a remote client is told its only option.
+  assert.match(denied.error.message, /remote clients connecting directly can only use a client token/);
   assert.match(denied.wwwAuthenticate, /^Bearer error="insufficient_scope", error_description="[ -~]+"$/);
   assert.ok(!/["\\]/.test(denied.wwwAuthenticate.slice('Bearer error="insufficient_scope", error_description="'.length, -1)));
 }

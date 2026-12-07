@@ -253,10 +253,13 @@ export function createApp(options: AppOptions): Server {
       // unsupported MCP-Protocol-Version is a 400; a missing one is accepted. The
       // 2026-07-28 transport page was not reviewed, so this follows the earlier rule.
       // Every known revision passes, because a legacy client may keep sending the one
-      // it asked for after initialize. `initialize` itself is exempt: its body negotiates.
+      // it asked for after initialize. `initialize` and `server/discover` are exempt:
+      // they negotiate the version themselves (body fallback, `_meta` pin) and answer
+      // in JSON-RPC, so a client probing with a newer revision is not cut off with a 400.
       const protocolVersion = headerOf(req, 'mcp-protocol-version');
       if (
         method !== 'initialize'
+        && method !== 'server/discover'
         && protocolVersion !== undefined
         && !KNOWN_PROTOCOL_VERSIONS.includes(protocolVersion)
       ) {

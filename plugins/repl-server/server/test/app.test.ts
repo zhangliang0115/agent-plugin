@@ -457,6 +457,41 @@ test('an unsupported MCP-Protocol-Version on a legacy session request is refused
   );
 });
 
+test('server/discover is exempt from the MCP-Protocol-Version check; the _meta pin still decides', async (t) => {
+  const realDispatcher = createMethodTable<McpContext>({ toolsList: () => ({ tools: [] }) });
+  const { server, base } = await listen({ dispatcher: realDispatcher });
+  t.after(() => server.close());
+  const future = { 'mcp-protocol-version': '2099-01-01' };
+
+  // A client probing with a future revision gets a JSON-RPC answer, not an HTTP 400.
+  const probe = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'server/discover' }, undefined, future);
+  assert.equal(probe.status, 200);
+  const probeBody = (await probe.json()) as { jsonrpc: string; result?: { supportedVersions: string[] } };
+  assert.equal(probeBody.jsonrpc, '2.0');
+  assert.deepEqual(probeBody.result?.supportedVersions, ['2026-07-28']);
+
+  // An unsupported _meta pin is still refused the JSON-RPC way, header or not.
+  const pinned = await rpc(
+    base,
+    {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'server/discover',
+      params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2099-01-01' } },
+    },
+    undefined,
+    future,
+  );
+  assert.equal(pinned.status, 200);
+  const pinnedBody = (await pinned.json()) as { error?: { code: number; data?: { supportedVersions?: string[] } } };
+  assert.equal(pinnedBody.error?.code, -32600);
+  assert.deepEqual(pinnedBody.error?.data?.supportedVersions, ['2026-07-28']);
+
+  // Other methods keep the header check.
+  const list = await rpc(base, { jsonrpc: '2.0', id: 3, method: 'tools/list' }, undefined, future);
+  assert.equal(list.status, 400);
+});
+
 test('initialize is exempt from the MCP-Protocol-Version check and still negotiates', async (t) => {
   const realDispatcher = createMethodTable<McpContext>({ toolsList: () => ({ tools: [] }) });
   const sessions = new TransportSessionRegistry();
