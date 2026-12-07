@@ -389,11 +389,57 @@ test('the protocol version is accepted from the MCP-Protocol-Version header or f
     error: { code: string; supportedVersions: string[] };
   };
   assert.equal(unsupportedBody.error.code, 'UNSUPPORTED_PROTOCOL_VERSION');
-  assert.deepEqual(unsupportedBody.error.supportedVersions, ['2025-11-25', '2026-07-28']);
+  assert.deepEqual(unsupportedBody.error.supportedVersions, [
+    '2024-11-05',
+    '2025-03-26',
+    '2025-06-18',
+    '2025-11-25',
+    '2026-07-28',
+  ]);
 
   // No header at all is still accepted.
   const none = await rpc(base, { jsonrpc: '2.0', id: 6, method: 'tools/list' });
   assert.equal(none.status, 200);
+});
+
+test('a legacy session keeps working when later requests carry the client\'s own known revision', async (t) => {
+  const realDispatcher = createMethodTable<McpContext>({ toolsList: () => ({ tools: [] }) });
+  const { server, base } = await listen({ dispatcher: realDispatcher });
+  t.after(() => server.close());
+
+  // The client asked for 2025-06-18 and keeps sending it, although the server answered 2025-11-25.
+  const init = await rpc(
+    base,
+    { ...INITIALIZE, params: { ...INITIALIZE.params, protocolVersion: '2025-06-18' } },
+    undefined,
+    { 'mcp-protocol-version': '2025-06-18' },
+  );
+  assert.equal(init.status, 200);
+  const session = init.headers.get('mcp-session-id') ?? '';
+  const headers = { 'mcp-protocol-version': '2025-06-18' };
+
+  const initialized = await rpc(base, { jsonrpc: '2.0', method: 'notifications/initialized' }, session, headers);
+  assert.equal(initialized.status, 202);
+  const list = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session, headers);
+  assert.equal(list.status, 200);
+
+  for (const known of ['2024-11-05', '2025-03-26']) {
+    const response = await rpc(base, { jsonrpc: '2.0', id: 3, method: 'tools/list' }, session, {
+      'mcp-protocol-version': known,
+    });
+    assert.equal(response.status, 200, known);
+  }
+});
+
+test('unknown MCP-Protocol-Version values are refused: past, future and malformed', async (t) => {
+  const { server, base } = await listen();
+  t.after(() => server.close());
+  for (const value of ['1999-01-01', 'not-a-date', '2099-01-01', '2025-6-18']) {
+    const response = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, undefined, {
+      'mcp-protocol-version': value,
+    });
+    assert.equal(response.status, 400, value);
+  }
 });
 
 test('an unsupported MCP-Protocol-Version on a legacy session request is refused', async (t) => {

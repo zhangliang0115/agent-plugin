@@ -15,7 +15,7 @@ import {
   type TransportSession,
   type TransportSessionRegistry,
 } from './sessions/transport.ts';
-import { INITIALIZE_PROTOCOL_VERSIONS } from './mcp/discover.ts';
+import { KNOWN_PROTOCOL_VERSIONS } from './mcp/discover.ts';
 import type { McpTaskStore } from './tasks/mcp-tasks.ts';
 import type { ScriptService } from './scripts/service.ts';
 import { VERSION } from '@zhangliang0115/repl-server-core';
@@ -249,22 +249,22 @@ export function createApp(options: AppOptions): Server {
 
       const method = methodOf(message);
 
-      // Streamable HTTP transport (2025-06-18 and later revisions): a present but
+      // Streamable HTTP transport (2025-06-18 and later revisions): an invalid or
       // unsupported MCP-Protocol-Version is a 400; a missing one is accepted. The
       // 2026-07-28 transport page was not reviewed, so this follows the earlier rule.
-      // `initialize` is exempt: the version is negotiated in its body (with fallback
-      // to the latest legacy revision), and the header rule applies to later requests.
+      // Every known revision passes, because a legacy client may keep sending the one
+      // it asked for after initialize. `initialize` itself is exempt: its body negotiates.
       const protocolVersion = headerOf(req, 'mcp-protocol-version');
       if (
         method !== 'initialize'
         && protocolVersion !== undefined
-        && !INITIALIZE_PROTOCOL_VERSIONS.includes(protocolVersion)
+        && !KNOWN_PROTOCOL_VERSIONS.includes(protocolVersion)
       ) {
         sendJson(res, 400, {
           error: {
             code: 'UNSUPPORTED_PROTOCOL_VERSION',
             message: `unsupported MCP-Protocol-Version: ${protocolVersion}`,
-            supportedVersions: [...INITIALIZE_PROTOCOL_VERSIONS],
+            supportedVersions: [...KNOWN_PROTOCOL_VERSIONS],
           },
         });
         return;

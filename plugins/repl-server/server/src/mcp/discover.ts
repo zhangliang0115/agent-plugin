@@ -16,6 +16,19 @@ export const INITIALIZE_PROTOCOL_VERSIONS: readonly string[] = [
   LEGACY_PROTOCOL_VERSION,
   DISCOVER_PROTOCOL_VERSION,
 ];
+/**
+ * Every published MCP revision, oldest first. The `MCP-Protocol-Version` header is accepted
+ * for any of them: a legacy client may keep sending the revision it asked for on its later
+ * requests even when `initialize` answered with a fallback, and refusing it would break the
+ * session. Any other value (malformed, unknown past or future date) is refused.
+ */
+export const KNOWN_PROTOCOL_VERSIONS: readonly string[] = [
+  '2024-11-05',
+  '2025-03-26',
+  '2025-06-18',
+  LEGACY_PROTOCOL_VERSION,
+  DISCOVER_PROTOCOL_VERSION,
+];
 export const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
 export const SKILLS_EXTENSION = 'io.modelcontextprotocol/skills';
 export const SERVER_NAME = 'repl-server';
