@@ -1,5 +1,21 @@
 # 变更记录
 
+## 0.11.0（2026-12-07）
+### 变更（行为变更，收紧权限）
+- 对齐 MCP 2026-07-28 规范：modern 请求（先发 `server/discover`）不再签发或依赖 `Mcp-Session-Id`；legacy 客户端（走 `initialize`）的会话头行为不变。`MCP-Protocol-Version` 头出现但不是已发布修订时返回 400（`server/discover` 与 `initialize` 不检查）。`tasks/list` 无残留引用。
+- 严格鉴权（`--strict-auth`）下，没有绑定的 OAuth token 返回 403（`unbound_client`），提示先绑定客户端；严格模式放行的请求都有 binding，任务按 binding、执行会话按 binding 加 workspace 归属。宽松模式（本地无授权）保持原行为：未绑定客户端按「凭据加自报 `clientInfo.name`」派生归属键，同名客户端共享状态，只面向回环部署。
+- OAuth 授权页的客户端绑定改为必选：必须从下拉里选一个绑定才能授权，缺失或不存在的绑定在服务端被拒绝，不签发授权码。此前允许不选，已签发的未绑定 token 不迁移（严格模式下返回 403）。
+- OAuth 的 `/register`、`/authorize`、`/token` 只接受回环对端（按 TCP 对端地址判断，不看 `Host` 头）；授权页提交要求同源 `Origin` 与随页面下发、绑定该客户端、10 分钟有效的 CSRF 令牌；动态注册的回调地址只接受 https 或回环 http。只支持自定义 scheme 回调的客户端不能动态注册，改用 client token。
+### 修复
+- 未鉴权的 `initialize` 不再先创建会话；legacy 会话注册表加上限 1024，超限返回 503。
+- 协议帧的请求与响应按服务端生成的请求序号配对，不再按客户端 JSON-RPC id 配对。
+- `DELETE /mcp` 对空的 `Mcp-Session-Id` 与 POST 一致，视为缺失，返回 400。
+- 管理端会话活动记录不再写 modern 请求的派生键。
+### 已知限制
+- Claude Code 收到 403 后是否重走授权，未实测。
+- 会话上限与授权令牌上限（256）为全局共享，宽松模式下本机进程可以占满，空闲会话 60 分钟回收。
+- 授权页的回环、同源和 CSRF 只挡远端与跨站请求，本机进程仍可自取令牌提交。
+
 ## 0.10.0（2026-12-04）
 ### 变更（行为变更，放宽权限）
 - 脚本库不再按创建人限制：任何客户端都可以更新（`save_script` 带 `scriptName`）、激活（含 `activateOnSuccess`）、测试 draft 任何脚本。此前其他客户端保存他人创建脚本的新版本会得到 `SCRIPT_FORBIDDEN`，造成多会话维护同一批脚本时被阻塞。

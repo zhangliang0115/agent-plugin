@@ -75,7 +75,7 @@ repl-server --host 0.0.0.0 \
 curl -s http://127.0.0.1:8787/health
 ```
 
-预期：`{"ok":true,"version":"0.10.0"}`
+预期：`{"ok":true,"version":"0.11.0"}`
 
 （未实测）
 
