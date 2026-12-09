@@ -18,7 +18,7 @@ import type {
   HostContext, McpManagerLike, SkillCandidateLike, SkillDefinitionLike, SkillProviderControlLike, UserQuestions,
 } from './host.ts';
 
-const CLIENT_INFO = { name: 'dsh-mcp-client-2026', version: '0.2.2' };
+const CLIENT_INFO = { name: 'dsh-mcp-client-2026', version: '0.2.3' };
 const PROVIDER_NAME = 'mcp-client';
 /** Behind project and user skills (dsh-skill ranks: runtime 250, bundled 600). */
 const SKILL_RANK = 900;

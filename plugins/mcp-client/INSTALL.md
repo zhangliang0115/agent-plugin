@@ -28,10 +28,10 @@ pnpm install
 ```bash
 pnpm run build
 mkdir -p /tmp/mcp-client-pkg && pnpm pack --pack-destination /tmp/mcp-client-pkg
-tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.2.tgz
+tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.3.tgz
 ```
 
-预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.2.tgz`。
+预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.3.tgz`。
 
 ### 安装到测试 profile（命令行）
 
@@ -42,7 +42,7 @@ test -d "${DSH_HOME:-$HOME/.dsh}/profiles/<profile>" || "<dsh>" --profile <profi
 "<dsh>" plugin --profile <profile> add <tgz>
 ```
 
-第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.2.2`。
+第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.2.3`。
 
 ### 安装到桌面版（未实测）
 
@@ -82,7 +82,9 @@ mcp-client(<name>): skipped: servers.<name>.headers.Authorization: no value (for
 
 日志只写字段路径，不写值。在启动 DSH 的环境里设置该变量后重启 DSH（或修改这一项配置让它重新加载），这个服务器会连上。
 
-#### OAuth（不需要浏览器，可选）（DSH 内未实测）
+#### OAuth（不需要浏览器，可选）（对真实授权服务器已测，DSH 桌面版内未实测）
+
+实测范围：2026-12-09 用第三方授权服务器 oidc-provider 9.16.1，在 DSH 自带的 Node v24.21.0 下运行打包产物。`client-credentials`、`private-key-jwt` ES256 的首次调用与令牌过期后重新取令牌通过，`private-key-jwt` RS256 只测了首次调用，`static-jwt` 过期后不能重新取令牌（见下）。DSH 桌面版和 DSH 会话里连真实的 OAuth 服务器都没有测过。
 
 服务器要求 OAuth、且客户端已在授权服务器上预先注册时，在 `<name>` 下加 `auth`，并删掉 `headers` 里的 `Authorization`（两者同时写会被拒绝）。下面三种写法选一种：
 
@@ -118,6 +120,8 @@ mcp-client(<name>): skipped: servers.<name>.headers.Authorization: no value (for
 | `<SECRET_NAME>`、`<KEY_NAME>`、`<ASSERTION_NAME>` | 凭据名，不是值 | `[A-Za-z_][A-Za-z0-9_]*`，例如 `MYSERVER_CLIENT_SECRET` |
 | `scope` | 可选，申请的 scope | 写在 `auth` 下 |
 | `algorithm` | 私钥算法 | `RS256`、`ES256` 等，与私钥类型一致 |
+
+**预签断言（`static-jwt`）在要求断言只能使用一次的授权服务器上，令牌过期后无法再取新令牌，长期运行请用 `private-key-jwt`。** 实测依据：2026-12-09 对第三方授权服务器 oidc-provider 9.16.1，令牌过期后的第二次取令牌被拒绝，授权服务器记录 `invalid_client: client assertion tokens must only be used once`，工具调用返回 `client authentication failed`。遇到这种情况时，换一个新签的断言（凭据值更新后插件会重连），或改用 `private-key-jwt`。
 
 把值存进 DSH 凭据，不写进 `cordis.patch.yml`。任选一种：
 

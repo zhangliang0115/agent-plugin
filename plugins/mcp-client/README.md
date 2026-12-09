@@ -4,7 +4,7 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 
 | 宿主 | 状态 | 版本 |
 |---|---|---|
-| DSH | experimental | 0.2.2，DSH `>= 0.2.2-rc.5` |
+| DSH | experimental | 0.2.3，DSH `>= 0.2.2-rc.5` |
 | Claude Code、Pi | 不支持 | 见 `plugin.meta.json` |
 
 ## 做什么
@@ -27,6 +27,8 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
   - 凭据只发给 `issuer` 指定的授权服务器；服务器宣称的授权服务器与 `issuer` 不同时拒绝连接，不发送凭据。令牌端点必须是 https（本机回环地址除外，SDK 规则）。
   - 配置里只写凭据名（`clientSecretRef`、`privateKeyRef`、`assertionRef`），不写值。连接时先从 DSH 凭据（`ctx.credentials`；本地凭据提供方依次读凭据文件、启动环境、项目 `.env`、DSH home 的 `.env`）读取，profile 没有凭据服务时读进程环境变量。凭据名对应的值更新（`credentials/reference-updated`）时重连该服务器。
   - 授权服务器拒绝客户端凭据（OAuth 错误码 `invalid_client` 或 `unauthorized_client`，SDK 已先丢弃缓存再试过一次）时，该服务器不再按退避重连，日志写一条 `rejected the client credentials` 说明原因与引用的凭据名，不含凭据值。凭据更新事件或该服务器的配置变化后恢复连接。其他连接失败（网络、服务器没有 2026-07-28、凭据缺失）仍按 1 秒起、上限 60 秒的退避重试。
+  - **预签断言（`static-jwt`）在要求断言只能使用一次的授权服务器上，令牌过期后无法再取新令牌，长期运行请用 `private-key-jwt`。** 同一个断言（同一个 `jti`）第二次提交会被拒绝；RFC 7523 允许授权服务器这样做。实测依据：2026-12-09 对第三方授权服务器 oidc-provider 9.16.1，令牌过期后的第二次取令牌被拒绝，授权服务器记录 `invalid_client: client assertion tokens must only be used once`，工具调用返回 `client authentication failed`。
+  - 对第三方授权服务器的验证（oidc-provider 9.16.1，DSH 自带 Node v24.21.0 下运行打包产物，2026-12-09）：`client-credentials` 与 `private-key-jwt` ES256 的首次调用和令牌过期后的重新取令牌都通过；`private-key-jwt` RS256 只测了首次调用；`static-jwt` 首次调用通过，过期后不能重新取令牌；错误密钥得到 `invalid_client`，停止重试，日志不含密钥。DSH 桌面版里没有测过。
   - 读到的密钥、私钥、断言、`client_id:secret` 的 base64 形式、取到的访问令牌，都从本连接的错误信息与日志里替换为 `[redacted]`；SDK 的认证警告写进宿主日志，不写 `console`。
 - **prompts、completion**：core 的 `McpConnection` 实现了 `listPrompts`、`getPrompt`、`complete`，DSH adapter 不把它们暴露给模型，也不注册命令。
 

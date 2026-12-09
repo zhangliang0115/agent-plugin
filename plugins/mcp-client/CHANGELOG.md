@@ -1,5 +1,12 @@
 # 变更记录
 
+## 0.2.3（2026-12-09）
+
+- 文档：README 与 INSTALL.md 的 OAuth 小节写明，预签断言（`static-jwt`）在要求断言只能使用一次的授权服务器上，令牌过期后无法再取新令牌，长期运行请用 `private-key-jwt`。实测依据：oidc-provider 9.16.1 报 `invalid_client: client assertion tokens must only be used once`。
+- 验证记录：对第三方授权服务器 oidc-provider 9.16.1（DSH 自带 Node v24.21.0 下运行打包产物）：`client-credentials`、`private-key-jwt` ES256 的首次调用与令牌过期后重新取令牌通过；`private-key-jwt` RS256 只测了首次调用；`static-jwt` 首次调用通过，过期后不能重新取令牌；错误密钥得到 `invalid_client`，插件停止重试，日志不含密钥。
+- INSTALL.md 的 OAuth 小节标注改为「对真实授权服务器已测，DSH 桌面版内未实测」。
+- 代码行为不变；clientInfo 版本改为 0.2.3。
+
 ## 0.2.2（2026-12-09）
 
 - 修复：某个服务器的 `headers` 或 `env` 值、`args` 元素缺失时（例如 `!!js process.env.X` 而 `X` 未设置），DSH 配置校验报 `missing required value`，整个插件激活失败、所有服务器都不可用。现在配置 schema 允许这些值缺失，运行时只跳过这一个服务器，写 warn 日志 `mcp-client(<name>): skipped: servers.<name>.<字段路径>: no value ...`（只有字段路径、不含值），其余服务器照常连接；配置重新加载后可恢复。非字符串的值仍然报配置错误。
