@@ -49,14 +49,21 @@ export interface PluginConfig {
   skills: boolean;
 }
 
+/**
+ * Strings inside `args`, `env` and `headers` may be absent (`!!js
+ * process.env.X` with `X` unset) without failing the whole plugin config;
+ * core skips that one server and logs the field path.
+ */
+const MaybeString = z.string();
+
 const EntrySchema = z.object({
   transport: z.union(['stdio', 'streamable-http']).required(),
   command: z.string(),
-  args: z.array(String),
-  env: z.dict(String),
+  args: z.array(MaybeString),
+  env: z.dict(MaybeString),
   cwd: z.string(),
   url: z.string(),
-  headers: z.dict(String),
+  headers: z.dict(MaybeString),
   enabled: z.boolean().default(true),
   toolCallTimeoutMs: z.natural().min(1).default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
   skillPrefix: z.string(),

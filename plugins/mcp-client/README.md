@@ -4,7 +4,7 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 
 | 宿主 | 状态 | 版本 |
 |---|---|---|
-| DSH | experimental | 0.2.1，DSH `>= 0.2.2-rc.5` |
+| DSH | experimental | 0.2.2，DSH `>= 0.2.2-rc.5` |
 | Claude Code、Pi | 不支持 | 见 `plugin.meta.json` |
 
 ## 做什么
@@ -62,6 +62,8 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 | `servers.<name>.auth.privateKeyRef`、`algorithm` | `private-key-jwt` 必填 | PKCS#8 PEM 私钥的凭据名；`RS256`/`RS384`/`RS512`/`PS256`/`PS384`/`PS512`/`ES256`/`ES384`/`ES512` |
 | `servers.<name>.auth.assertionRef` | `static-jwt` 必填 | 预签 JWT 断言的凭据名 |
 | `listen` | `true` | 是否打开 `subscriptions/listen` |
+
+`headers`、`env` 的值和 `args` 的元素允许缺失（例如 `!!js process.env.X` 而 `X` 没有设置）。缺失时插件照常激活，只跳过这一个服务器，写一条 warn 日志 `mcp-client(<name>): skipped: servers.<name>.<字段路径>: no value ...`，日志只有字段路径、不含任何值；其余服务器照常连接。补上值并让配置重新加载（或重启 DSH）后，这个服务器会连上。非字符串的值仍然报配置错误。
 | `skills` | `true` | 是否把 MCP skills 交给 DSH |
 
 ## 网络

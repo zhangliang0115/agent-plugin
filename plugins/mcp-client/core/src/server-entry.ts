@@ -15,6 +15,32 @@ export const DEFAULT_TOOL_CALL_TIMEOUT_MS = 120_000;
 /** Same pattern as DSH's `SERVER_NAME_PATTERN`; keeps tool names within the 64-character budget. */
 export const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
+/**
+ * A configured string has no value: in DSH settings this is typically
+ * `!!js process.env.X` with `X` unset. The server is skipped; the message
+ * names the field and never a value.
+ */
+export class MissingValueError extends Error {
+  readonly server: string;
+  readonly field: string;
+  constructor(server: string, field: string) {
+    super(`servers.${server}.${field}: no value (for example an unset environment variable); this server is skipped`);
+    this.name = 'MissingValueError';
+    this.server = server;
+    this.field = field;
+  }
+}
+
+/** Throw `MissingValueError` for the first `undefined` or `null` value in a string map or list. */
+function requireValues(server: string, field: string, value: Readonly<Record<string, unknown>> | readonly unknown[] | undefined): void {
+  if (value === undefined || value === null) return;
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => { if (v === undefined || v === null) throw new MissingValueError(server, `${field}[${i}]`); });
+    return;
+  }
+  for (const [k, v] of Object.entries(value)) if (v === undefined || v === null) throw new MissingValueError(server, `${field}.${k}`);
+}
+
 /** One configured server as written in settings. */
 export interface ServerEntryInput {
   transport: 'stdio' | 'streamable-http';
@@ -57,6 +83,12 @@ export interface ServerEntry {
 export function normalizeEntry(name: string, input: ServerEntryInput): ServerEntry {
   const path = `servers.${name}`;
   if (!SERVER_NAME_PATTERN.test(name)) throw new Error(`${path}: server name must match ${String(SERVER_NAME_PATTERN)}`);
+  for (const field of ['command', 'cwd', 'url'] as const) {
+    if (field in input && input[field] === null) throw new MissingValueError(name, field);
+  }
+  requireValues(name, 'headers', input.headers);
+  requireValues(name, 'env', input.env);
+  requireValues(name, 'args', input.args);
   const entry: ServerEntry = {
     transport: input.transport,
     command: input.command ?? '',

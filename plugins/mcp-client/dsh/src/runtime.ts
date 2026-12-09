@@ -8,7 +8,7 @@
  */
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
 import {
-  McpConnection, answersToElicitResult, authRefs, credentialRejection, describe, elicitationToQuestions, findManagerConflicts,
+  McpConnection, MissingValueError, answersToElicitResult, authRefs, credentialRejection, describe, elicitationToQuestions, findManagerConflicts,
   normalizeEntry, publicToolName, scrubEnv, skillsToCatalog,
 } from '@zhangliang0115/mcp-client-core';
 import type { CatalogSkill, ElicitRequestParams, ElicitResult, ManagerServer, ServerEntry, ToolList } from '@zhangliang0115/mcp-client-core';
@@ -18,7 +18,7 @@ import type {
   HostContext, McpManagerLike, SkillCandidateLike, SkillDefinitionLike, SkillProviderControlLike, UserQuestions,
 } from './host.ts';
 
-const CLIENT_INFO = { name: 'dsh-mcp-client-2026', version: '0.2.1' };
+const CLIENT_INFO = { name: 'dsh-mcp-client-2026', version: '0.2.2' };
 const PROVIDER_NAME = 'mcp-client';
 /** Behind project and user skills (dsh-skill ranks: runtime 250, bundled 600). */
 const SKILL_RANK = 900;
@@ -134,7 +134,9 @@ export class McpClientRuntime {
         const entry = normalizeEntry(name, toEntryInput(raw));
         if (entry.enabled) wanted.set(name, entry);
       } catch (error) {
-        this.host.logger.error(`mcp-client: ${describe(error)}`);
+        // A missing value (unset environment variable) skips only this server; it is a warning, the rest connect.
+        if (error instanceof MissingValueError) this.host.logger.warn(`mcp-client(${name}): skipped: ${error.message}`);
+        else this.host.logger.error(`mcp-client: ${describe(error)}`);
       }
     }
     for (const conflict of findManagerConflicts(Object.fromEntries(wanted), this.managerServers())) {

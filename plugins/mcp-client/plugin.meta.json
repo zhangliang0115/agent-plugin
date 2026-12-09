@@ -1,6 +1,6 @@
 {
   "id": "mcp-client",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "MCP 2026-07-28 客户端：用官方 MCP SDK 连接服务器，支持版本协商、工具缓存提示、MCP skills、subscriptions/listen、tasks 与多轮请求中的用户提问",
   "hosts": {
     "claude-code": {

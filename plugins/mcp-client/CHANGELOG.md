@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.2.2（2026-12-09）
+
+- 修复：某个服务器的 `headers` 或 `env` 值、`args` 元素缺失时（例如 `!!js process.env.X` 而 `X` 未设置），DSH 配置校验报 `missing required value`，整个插件激活失败、所有服务器都不可用。现在配置 schema 允许这些值缺失，运行时只跳过这一个服务器，写 warn 日志 `mcp-client(<name>): skipped: servers.<name>.<字段路径>: no value ...`（只有字段路径、不含值），其余服务器照常连接；配置重新加载后可恢复。非字符串的值仍然报配置错误。
+- clientInfo 版本改为 0.2.2。
+
 ## 0.2.1（2026-12-09）
 
 - 修复：授权服务器以 `invalid_client` 或 `unauthorized_client` 拒绝客户端凭据时，不再按退避反复重连（之前每次都会把同一组错误凭据再发一遍，最长每 60 秒一次）。改为记一条错误日志，写明错误码和引用的凭据名，不含凭据值；凭据更新事件（`credentials/reference-updated`）或该服务器配置变化后恢复连接。

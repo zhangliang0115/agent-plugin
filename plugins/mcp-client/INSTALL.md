@@ -28,10 +28,10 @@ pnpm install
 ```bash
 pnpm run build
 mkdir -p /tmp/mcp-client-pkg && pnpm pack --pack-destination /tmp/mcp-client-pkg
-tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.1.tgz
+tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.2.tgz
 ```
 
-预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.1.tgz`。
+预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.2.tgz`。
 
 ### 安装到测试 profile（命令行）
 
@@ -42,7 +42,7 @@ test -d "${DSH_HOME:-$HOME/.dsh}/profiles/<profile>" || "<dsh>" --profile <profi
 "<dsh>" plugin --profile <profile> add <tgz>
 ```
 
-第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.2.1`。
+第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.2.2`。
 
 ### 安装到桌面版（未实测）
 
@@ -73,6 +73,14 @@ test -d "${DSH_HOME:-$HOME/.dsh}/profiles/<profile>" || "<dsh>" --profile <profi
 | `listen`、`skills` | 否 | 默认 `true` | 写在 `config` 下 |
 
 stdio 服务器把 `transport` 改为 `stdio`，用 `command`、`args`、`env`、`cwd` 代替 `url`、`headers`。
+
+**值缺失时的行为**：`headers`、`env` 的某个值或 `args` 的某个元素没有值时（最常见的是 `!!js process.env.<TOKEN_ENV>` 而启动 DSH 的环境里没有 `<TOKEN_ENV>`），插件仍然激活，只跳过这一个服务器，其余服务器照常连接。日志里有一条 warn：
+
+```text
+mcp-client(<name>): skipped: servers.<name>.headers.Authorization: no value (for example an unset environment variable); this server is skipped
+```
+
+日志只写字段路径，不写值。在启动 DSH 的环境里设置该变量后重启 DSH（或修改这一项配置让它重新加载），这个服务器会连上。
 
 #### OAuth（不需要浏览器，可选）（DSH 内未实测）
 
@@ -159,6 +167,7 @@ grep -o 'mcp__<name>__[A-Za-z0-9_-]*' /tmp/mcpc.jsonl | sort -u
 
 - 日志 `mcp-client(<name>): not connected: mcp-manager already runs ...` → `mcp-manager` 里同名或同一端点的服务器仍启用。在设置页停用它，本插件会自动连接。
 - 日志 `connect failed (...)` 并不断重试 → 服务器没有提供 2026-07-28（`server/discover` 的 `supportedVersions` 不含它），或鉴权失败（401）。鉴权失败时检查 `<TOKEN_ENV>` 是否在启动 DSH 的进程环境里。
+- 日志 `mcp-client(<name>): skipped: servers.<name>.<字段>: no value ...` → 该字段引用的环境变量没有设置（见「配置」的「值缺失时的行为」），只有这个服务器被跳过。设置变量后重启 DSH。
 - 日志 `credential "<名字>" is not configured` → `auth` 里引用的凭据名没有值。按上文「OAuth」把值写进 DSH home 的 `.env` 或进程环境。
 - 日志 `the authorization server rejected the client credentials (invalid_client); not retrying until credential "<名字>" changes or this entry changes` → 客户端密钥、私钥或断言不对，或客户端没有 `client_credentials` 权限（`unauthorized_client`）。插件停止重试，不再向授权服务器发送这组凭据。改正凭据值（DSH 凭据存储会发出更新事件）或改这一项配置后会自动重连；只改了进程环境变量、DSH 收不到更新事件时，需要重启 DSH。日志里的凭据已替换为 `[redacted]`。
 - 日志 `Authorization server mismatch` → `issuer` 与服务器宣称的授权服务器不一致；按上表重新取 `issuer`。

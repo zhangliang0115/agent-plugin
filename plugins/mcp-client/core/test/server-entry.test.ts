@@ -84,3 +84,28 @@ test('a reference must be a variable name, and a literal secret put there is not
     (error: Error) => /auth\.clientSecretRef: must be a credential or environment variable name/.test(error.message) && !error.message.includes(literal),
   );
 });
+
+test('a header, env or arg without a value is reported by path, without any value', async () => {
+  const { MissingValueError } = await import('../src/server-entry.ts');
+  const present = `v-${randomBytes(8).toString('hex')}`;
+  const cases: [Parameters<typeof normalizeEntry>[1], string][] = [
+    [{ transport: 'streamable-http', url: 'https://x/mcp', headers: { 'X-Present': present, Authorization: undefined as never } }, 'headers.Authorization'],
+    [{ transport: 'streamable-http', url: 'https://x/mcp', headers: { Authorization: null as never } }, 'headers.Authorization'],
+    [{ transport: 'stdio', command: 'node', env: { PRESENT: present, API_TOKEN: undefined as never } }, 'env.API_TOKEN'],
+    [{ transport: 'stdio', command: 'node', args: ['--a', undefined as never] }, 'args[1]'],
+  ];
+  for (const [input, field] of cases) {
+    assert.throws(() => normalizeEntry('repl', input), (error: unknown) => {
+      assert.ok(error instanceof MissingValueError, `expected MissingValueError for ${field}`);
+      assert.equal(error.server, 'repl');
+      assert.equal(error.field, field);
+      assert.equal(error.message, `servers.repl.${field}: no value (for example an unset environment variable); this server is skipped`);
+      assert.equal(error.message.includes(present), false);
+      return true;
+    });
+  }
+});
+
+test('an empty string header is a value, not a missing one', () => {
+  assert.deepEqual(normalizeEntry('a', { transport: 'streamable-http', url: 'https://x/mcp', headers: { 'X-Empty': '' } }).headers, { 'X-Empty': '' });
+});
