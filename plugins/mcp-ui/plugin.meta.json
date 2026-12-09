@@ -1,7 +1,7 @@
 {
   "id": "mcp-ui",
-  "version": "0.2.0",
-  "description": "MCP 设置页：管理 MCP 服务器（实时状态、工具列表、增删改启停、重启）并设置每个工具是否支持并行",
+  "version": "0.3.0",
+  "description": "MCP 设置页：在一页里管理 mcp-manager 与 mcp-client 两类 MCP 服务器（实时状态、工具列表、增删改启停、重启），并设置每个工具是否并行、是否启用",
   "hosts": {
     "claude-code": {
       "status": "unsupported",

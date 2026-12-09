@@ -28,7 +28,7 @@ export const MCP_CSS = `
 .mcp-controls{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin-left:auto}
 .mcp-card-title{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 .mcp-name{font-size:15px;line-height:22px;word-break:break-all}
-.mcp-tag{padding:0 8px;border:.5px solid ${BORDER};border-radius:999px;color:${MUTED};font-size:12px;line-height:18px}
+.mcp-source{margin-top:20px}.mcp-source>h3{margin:0 0 4px;font-size:14px}.mcp-tag{padding:0 8px;border:.5px solid ${BORDER};border-radius:999px;color:${MUTED};font-size:12px;line-height:18px}
 .mcp-dot{width:8px;height:8px;border-radius:50%;background:${MUTED};flex:none}
 .mcp-dot[data-tone=ok]{background:${OK}}
 .mcp-dot[data-tone=warn]{background:${WARN}}

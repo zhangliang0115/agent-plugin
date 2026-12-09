@@ -20,6 +20,8 @@ export interface HostContext {
   effect(execute: () => () => unknown, label?: string): unknown;
   get(name: string): any;
   inject(deps: string[], callback: (inner: any) => void): unknown;
+  emit(event: string, ...args: unknown[]): unknown;
+  provide(name: string, value: unknown): unknown;
 }
 
 /** `ctx.userQuestions` (dsh-user-questions). */

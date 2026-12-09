@@ -1,7 +1,8 @@
 /**
- * One server card. The header is one line: name, transport and live status on the left; on the right
- * the "all tools in parallel" box (when open), restart, edit, delete and the enable switch. Clicking the
- * name folds the tool list, which sits underneath and starts collapsed. @module
+ * One server card, for either source. The header is one line: name, source, transport and live status
+ * on the left; on the right the "all tools in parallel" box (when open), probe (mcp-client only),
+ * restart, edit, delete and the enable switch. Clicking the name folds the tool list, which sits
+ * underneath and starts collapsed. @module
  */
 import { serverPattern, statusTone, type ServerRow, type ServerToolsView } from '@zhangliang0115/mcp-ui-core';
 import { toolCheckState, toolEnableState } from './tool-state.ts';
@@ -11,6 +12,12 @@ import type { ReactLike } from './types.ts';
 export interface ServerRowProps {
   readonly row: ServerRow;
   readonly masked: readonly string[];
+  /** Hidden keys whose value is currently missing (an unset environment variable). */
+  readonly missing?: readonly string[];
+  /** One line under the header: a conflict, a skip reason or the last error. */
+  readonly hint?: string;
+  /** Extra facts after the status, such as the protocol version. */
+  readonly detail?: string;
   readonly parallelTools: readonly string[];
   readonly disabledTools: readonly string[];
   /** Live server view with its tools; undefined until the first stream payload arrives. */
@@ -21,6 +28,8 @@ export interface ServerRowProps {
   onDelete(): void;
   onToggleTool(pattern: string, enabled: boolean): void;
   onToggleDisabled(fullName: string, disabled: boolean): void;
+  /** Present on mcp-client rows. */
+  onProbe?(): void;
 }
 
 type CreateElement = ReactLike['createElement'];
@@ -39,7 +48,7 @@ export function createServerRow(react: ReactLike): (props: ServerRowProps) => un
     const serverWide = props.parallelTools.includes(serverPattern(row.name));
     return h('section', { className: 'mcp-card', 'data-enabled': row.enabled ? 'true' : 'false' },
       h('header', { className: 'mcp-card-head' },
-        renderTitle(h, row, state, server !== undefined, open, () => setOpen(!open)),
+        renderTitle(h, row, state, server !== undefined, open, () => setOpen(!open), props.detail),
         h('div', { className: 'mcp-controls' },
           server !== undefined && open
             ? h('label', { className: 'mcp-check' },
@@ -50,6 +59,7 @@ export function createServerRow(react: ReactLike): (props: ServerRowProps) => un
               }),
               h('span', null, '全部支持并行'))
             : null,
+          props.onProbe === undefined ? null : h('button', { type: 'button', onClick: props.onProbe }, '探测'),
           row.configured ? h('button', { type: 'button', onClick: props.onRestart }, '重启') : null,
           row.configured ? h('button', { type: 'button', onClick: props.onEdit }, '编辑') : null,
           row.configured
@@ -67,8 +77,12 @@ export function createServerRow(react: ReactLike): (props: ServerRowProps) => un
               }),
               h('span', null, row.enabled ? '已启用' : '已停用'))
             : null)),
+      props.hint === undefined ? null : h('p', { className: 'mcp-hint', role: 'note' }, props.hint),
       props.masked.length > 0
         ? h('p', { className: 'mcp-hint' }, `敏感值已隐藏：${props.masked.join('、')}`)
+        : null,
+      (props.missing ?? []).length > 0
+        ? h('p', { className: 'mcp-hint' }, `未取到值（环境变量可能没有设置）：${(props.missing ?? []).join('、')}`)
         : null,
       renderBody(h, props, connected, server, open, serverWide));
   };
@@ -85,13 +99,16 @@ function renderTitle(
   foldable: boolean,
   open: boolean,
   onToggle: () => void,
+  detail: string | undefined,
 ): unknown {
   const parts = [
     foldable ? h('span', { key: 'chevron', className: 'mcp-chevron', 'aria-hidden': 'true' }, open ? '▾' : '▸') : null,
     h('span', { key: 'dot', className: 'mcp-dot', 'data-tone': statusTone(state), 'aria-hidden': 'true' }),
     h('strong', { key: 'name', className: 'mcp-name' }, row.name),
+    h('span', { key: 'source', className: 'mcp-tag', title: row.source === 'mcp-client' ? 'mcp-client 插件（新协议）连接' : 'DSH 自带客户端连接' }, row.source),
     row.transport === undefined ? null : h('span', { key: 'tag', className: 'mcp-tag' }, row.transport),
     h('span', { key: 'status', className: 'mcp-status', 'data-tone': statusTone(state) }, row.label),
+    detail === undefined ? null : h('span', { key: 'detail', className: 'mcp-tag' }, detail),
   ];
   if (!foldable) return h('div', { className: 'mcp-card-title' }, ...parts);
   return h('button', {

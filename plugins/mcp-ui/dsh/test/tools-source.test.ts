@@ -40,7 +40,7 @@ test('reports nothing instead of throwing when the manager or the registry is ab
   assert.deepEqual(source.definitions(), []);
 });
 
-test('a manager status event and a tool change event both notify, and unsubscribing removes both', () => {
+test('a manager status event and a tool change event both notify, and unsubscribing removes every listener', () => {
   // Arrange
   const host = fakeHost();
   const source = createToolsSource(host);
@@ -55,7 +55,7 @@ test('a manager status event and a tool change event both notify, and unsubscrib
 
   // Assert
   assert.equal(calls, 2);
-  assert.equal(during, 2);
+  assert.equal(during, 3, 'manager status, tool change and mcp-client status');
   assert.equal(host.subscriptions(), 0);
 });
 

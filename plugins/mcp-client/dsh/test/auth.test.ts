@@ -175,9 +175,13 @@ test('invalid_client stops reconnecting, logs why without the secret, and a cred
     assert.match(text, /mcp-client\(fx\): the authorization server rejected the client credentials \(invalid_client\); not retrying until credential "FX_SECRET" changes or this entry changes/);
     assert.equal(text.includes(wrong), false);
     assert.doesNotMatch(text, /retry in \d+ ms/);
+    const [view] = host.get('mcpClient').list();
+    assert.equal(view.state, 'auth-rejected');
+    assert.equal(JSON.stringify(view).includes(wrong), false, 'the view holds the refused secret');
     values.FX_SECRET = good;
     host.emit('credentials/reference-updated', 'FX_SECRET');
     await waitFor(() => host.live().length === 1);
+    assert.equal(host.get('mcpClient').list()[0].state, 'connected');
     await host.registered.filter((r) => !r.disposed)[0]!.def.execute({}, exec());
   } finally { await done(); }
 });

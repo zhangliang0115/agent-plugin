@@ -18,9 +18,11 @@ export interface McpManagerRemoteLike {
   restart(name: string): Promise<unknown>;
 }
 
-/** This package's own stream, as `ctx.remote.mcpTools`: servers with status and tools. */
+/** This package's own remote, as `ctx.remote.mcpTools`: servers with status and tools, and mcp-client actions. */
 export interface McpToolsRemoteLike {
   watch(signal: AbortSignal): AsyncIterable<unknown>;
+  restartClient(name: string): Promise<unknown>;
+  probeClient(name: string): Promise<unknown>;
 }
 
 /** The client context fields this bundle reads. */

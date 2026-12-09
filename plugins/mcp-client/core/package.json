@@ -1,10 +1,14 @@
 {
   "name": "@zhangliang0115/mcp-client-core",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Host-independent MCP 2026-07-28 client: version pinning, tools with cache hints, skills, subscriptions/listen, tasks, multi round-trip elicitation.",
   "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./entry": "./src/entry.ts"
+  },
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json"

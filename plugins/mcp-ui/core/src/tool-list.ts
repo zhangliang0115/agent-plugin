@@ -3,6 +3,7 @@
  * list says which tools each server offers. Tools are matched to servers by the
  * `mcp__<server>__` prefix of the server names the manager reports. @module
  */
+import type { ClientServerView } from '@zhangliang0115/mcp-client-core/entry';
 import type { ServerViewLike, StatusLike } from './server-view.ts';
 import { mcpToolName } from './tool-name.ts';
 
@@ -29,14 +30,29 @@ export interface ServerToolView {
   readonly descriptionTruncated: boolean;
 }
 
+/** Which client runs a server: DSH's own (`mcp-manager`) or the mcp-client plugin. */
+export type ServerSource = 'mcp-manager' | 'mcp-client';
+
+/** What only an mcp-client server reports. */
+export interface ClientDetail {
+  readonly transport: 'stdio' | 'streamable-http' | undefined;
+  readonly enabled: boolean;
+  readonly protocolVersion?: string;
+  readonly skillCount?: number;
+  readonly conflict?: { readonly server: string; readonly kind: 'name' | 'endpoint' };
+}
+
 /** One server with its tools. */
 export interface ServerToolsView {
+  readonly source: ServerSource;
   readonly name: string;
   readonly configured: boolean;
   readonly status: StatusLike;
   readonly tools: readonly ServerToolView[];
   /** True when the server has more tools than `MAX_TOOLS_PER_SERVER`. */
   readonly truncated: boolean;
+  /** Present on mcp-client servers. */
+  readonly client?: ClientDetail;
 }
 
 interface OwnedDefinition {
@@ -93,10 +109,12 @@ function ownerOf(name: string, serverNames: readonly string[]): string | undefin
 function groupByServer(
   views: readonly ServerViewLike[],
   definitions: readonly ToolDefinitionLike[],
+  claimed: ReadonlySet<string> = new Set(),
 ): Map<string, OwnedDefinition[]> {
   const serverNames = views.map(view => view.name);
   const groups = new Map<string, OwnedDefinition[]>(serverNames.map(name => [name, []]));
   for (const definition of definitions) {
+    if (claimed.has(definition.name)) continue;
     const owner = ownerOf(definition.name, serverNames);
     if (owner === undefined) continue;
     const prefix = mcpToolName(owner, '');
@@ -128,6 +146,7 @@ export function joinServerTools(
   return views.map((view) => {
     const owned = groups.get(view.name) ?? [];
     return {
+      source: 'mcp-manager' as const,
       name: view.name,
       configured: view.configured,
       status: pickStatus(view.status),
@@ -135,4 +154,69 @@ export function joinServerTools(
       truncated: owned.length > MAX_TOOLS_PER_SERVER,
     };
   });
+}
+
+/**
+ * Status fields of an mcp-client view, in the shape the page labels read.
+ * @param view - the client's view.
+ */
+function clientStatus(view: ClientServerView): StatusLike {
+  const picked: Record<string, string | number> = { state: view.state };
+  if (view.state === 'connected') picked.toolCount = view.tools.length;
+  if (view.attempt !== undefined) picked.attempt = view.attempt;
+  if (view.reason !== undefined) picked.reason = view.reason;
+  if (view.lastError !== undefined) picked.lastError = view.lastError;
+  return picked as unknown as StatusLike;
+}
+
+/**
+ * Both kinds of servers in one list: mcp-manager servers in its order, then
+ * mcp-client servers. An mcp-client server owns exactly the tool names it
+ * reports, so a disabled mcp-manager entry of the same name gets none of them;
+ * mcp-manager servers own the remaining names by prefix.
+ * @param managerViews - mcp-manager's server views.
+ * @param clientViews - mcp-client's server views.
+ * @param definitions - the tools the host registry lists.
+ */
+export function joinAllServers(
+  managerViews: readonly ServerViewLike[],
+  clientViews: readonly ClientServerView[],
+  definitions: readonly ToolDefinitionLike[],
+): ServerToolsView[] {
+  const byName = new Map(definitions.map(definition => [definition.name, definition]));
+  const claimed = new Set(clientViews.flatMap(view => view.tools));
+  const groups = groupByServer(managerViews, definitions, claimed);
+  const managed = managerViews.map((view): ServerToolsView => {
+    const owned = groups.get(view.name) ?? [];
+    return {
+      source: 'mcp-manager',
+      name: view.name,
+      configured: view.configured,
+      status: pickStatus(view.status),
+      tools: owned.slice(0, MAX_TOOLS_PER_SERVER).map(toServerTool),
+      truncated: owned.length > MAX_TOOLS_PER_SERVER,
+    };
+  });
+  const clients = clientViews.map((view): ServerToolsView => {
+    const prefix = mcpToolName(view.name, '');
+    const owned = view.tools
+      .filter(name => name.startsWith(prefix))
+      .map((name): OwnedDefinition => ({ definition: byName.get(name) ?? { name }, rawName: name.slice(prefix.length) }));
+    return {
+      source: 'mcp-client',
+      name: view.name,
+      configured: true,
+      status: clientStatus(view),
+      tools: owned.slice(0, MAX_TOOLS_PER_SERVER).map(toServerTool),
+      truncated: owned.length > MAX_TOOLS_PER_SERVER,
+      client: {
+        transport: view.transport,
+        enabled: view.enabled,
+        ...(view.protocolVersion === undefined ? {} : { protocolVersion: view.protocolVersion }),
+        ...(view.skillCount === undefined ? {} : { skillCount: view.skillCount }),
+        ...(view.conflict === undefined ? {} : { conflict: { ...view.conflict } }),
+      },
+    };
+  });
+  return [...managed, ...clients];
 }

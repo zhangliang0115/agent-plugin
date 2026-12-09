@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.3.0（2026-12-09）
+
+- 新增：页面分「mcp-manager（DSH 自带客户端）」与「mcp-client（新协议）」两区，卡片带来源标签。mcp-client 区（需要 mcp-client `>= 0.3.0`）可添加、编辑、删除、启停、重启、探测服务器，显示状态、协议版本、工具与 skill 数；表单覆盖 transport、url/headers、command/args/env/cwd、工具调用超时、skill 前缀、listen、skills 与三种非交互 OAuth（只填凭据名）。没有 mcp-client 时只显示 mcp-manager 区。
+- 新增：冲突提示。mcp-client 的服务器因 mcp-manager 里同名或同一端点的服务器而被跳过时，两边卡片都写明原因与该停用哪一条；已停用、同名服务器由 mcp-client 连接的 mcp-manager 条目也会注明。
+- 新增：mcp-client 的 headers、env 值不进浏览器（由 mcp-client 的 schema 标为 secret），编辑时显示为 `••••••` 并保持原值；保存按字段逐条写入，未改的值不发送；新值可写 `${env:变量名}`，存成 `!!js process.env.变量名`。条目规则直接用 mcp-client core 的 `entry` 子路径，写入前就报错。
+- 新增：远程命名空间 `mcpTools` 增加 `restartClient(name)`、`probeClient(name)`，转发给服务 `mcpClient`；`watch` 的每一行带 `source`（`mcp-manager` 或 `mcp-client`），mcp-client 的行带 `client` 详情。mcp-client 的工具按它报告的全名归到它的行，mcp-manager 的同名行不再认领。
+- 工具的「支持并行」「启用」开关对 mcp-client 的工具同样生效（按工具全名），无头 DSH 中实测：名单里的工具两次并发 1515 ms、不在名单里的 3009 ms，被禁用的工具调用被拒绝。
+- 宿主半部订阅 `mcp-client/status`，每次读 `ctx.get('mcpClient')`，不声明 inject；服务缺失或返回的数据形状不对时 mcp-client 部分为空。
+
 ## 0.2.0（2026-11-16）
 
 - 新增：每个工具可以在设置页被禁用（「启用」勾选框，默认全部启用）。配置项 `disabledTools` 保存完整工具名或以 `*` 结尾的前缀，实时生效，不需要重载插件。

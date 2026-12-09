@@ -9,6 +9,7 @@ import {
   serverChangeOps,
   writeDisabledTools,
   writeParallelTools,
+  writeClientOps,
   type SettingsRemoteLike,
 } from '../src/client/remote.ts';
 
@@ -156,3 +157,34 @@ test('turns a settings conflict into a message that asks the user to reload', ()
 });
 
 
+
+test('reads the mcp-client namespace when it is there: entries without secret values, with their revision', async () => {
+  const { remote } = fakeSettings({
+    ...DESCRIBE,
+    namespaces: [...DESCRIBE.namespaces, {
+      ns: 'mcp-client',
+      revision: 2,
+      value: { servers: { repl: { transport: 'streamable-http', url: 'http://localhost:8787/mcp', enabled: true } } },
+      secrets: [{ path: ['servers', 'repl', 'headers', 'Authorization'], set: true }],
+    }],
+  });
+  const snapshot = await readSettings(remote);
+  assert.equal(snapshot.ok, true);
+  if (!snapshot.ok) return;
+  assert.equal(snapshot.value.client?.revision, 2);
+  assert.deepEqual(snapshot.value.client?.entries.repl?.secrets.headers, { Authorization: true });
+});
+
+test('without the mcp-client namespace the page still loads, with no mcp-client section', async () => {
+  const { remote } = fakeSettings(DESCRIBE);
+  const snapshot = await readSettings(remote);
+  assert.equal(snapshot.ok, true);
+  if (snapshot.ok) assert.equal(snapshot.value.client, undefined);
+});
+
+test('mcp-client writes go to the mcp-client namespace, fenced by its revision', async () => {
+  const { remote, mutations } = fakeSettings(DESCRIBE);
+  const ops = [{ op: 'set' as const, path: ['servers', 'repl', 'enabled'], value: false }];
+  await writeClientOps(remote, 2, ops);
+  assert.deepEqual(mutations, [{ ns: 'mcp-client', ops, revision: 2 }]);
+});

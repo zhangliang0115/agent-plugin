@@ -20,8 +20,23 @@ function isStatus(value: unknown): value is StatusLike {
   return isRecord(value) && typeof value.state === 'string';
 }
 
+function optional(value: unknown, check: (v: unknown) => boolean): boolean {
+  return value === undefined || check(value);
+}
+
+function isClientDetail(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.enabled === 'boolean'
+    && optional(value.transport, v => v === 'stdio' || v === 'streamable-http')
+    && optional(value.protocolVersion, v => typeof v === 'string')
+    && optional(value.skillCount, v => typeof v === 'number')
+    && optional(value.conflict, v => isRecord(v) && typeof v.server === 'string' && (v.kind === 'name' || v.kind === 'endpoint'));
+}
+
 function isServerView(value: unknown): value is ServerToolsView {
   return isRecord(value)
+    && (value.source === 'mcp-manager' || value.source === 'mcp-client')
+    && optional(value.client, isClientDetail)
     && typeof value.name === 'string'
     && typeof value.configured === 'boolean'
     && isStatus(value.status)

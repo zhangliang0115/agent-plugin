@@ -1,10 +1,10 @@
 # MCP 客户端（mcp-client）
 
-DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连接 MCP 服务器，按 MCP 2026-07-28 工作。它与 DSH 自带的 `dsh-mcp-client` 并存，用来连接需要 2026-07-28 新功能的服务器。决策见 [ADR 0011](../../docs/decisions/0011-dsh-mcp-client-2026.md)，安装见 [INSTALL.md](INSTALL.md)。
+DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连接 MCP 服务器，按 MCP 2026-07-28 工作。它与 DSH 自带的 `dsh-mcp-client` 并存，用来连接需要 2026-07-28 新功能的服务器。服务器可以在设置页「MCP」（插件 mcp-ui 0.3.0 或更新）里增删改启停。决策见 [ADR 0011](../../docs/decisions/0011-dsh-mcp-client-2026.md) 与 [ADR 0012](../../docs/decisions/0012-mcp-ui-manages-mcp-client.md)，安装见 [INSTALL.md](INSTALL.md)。
 
 | 宿主 | 状态 | 版本 |
 |---|---|---|
-| DSH | experimental | 0.2.3，DSH `>= 0.2.2-rc.5` |
+| DSH | experimental | 0.3.0，DSH `>= 0.2.2-rc.5`；设置页管理需要 mcp-ui `>= 0.3.0` |
 | Claude Code、Pi | 不支持 | 见 `plugin.meta.json` |
 
 ## 做什么
@@ -31,21 +31,26 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
   - 对第三方授权服务器的验证（oidc-provider 9.16.1，DSH 自带 Node v24.21.0 下运行打包产物，2026-12-09）：`client-credentials` 与 `private-key-jwt` ES256 的首次调用和令牌过期后的重新取令牌都通过；`private-key-jwt` RS256 只测了首次调用；`static-jwt` 首次调用通过，过期后不能重新取令牌；错误密钥得到 `invalid_client`，停止重试，日志不含密钥。DSH 桌面版里没有测过。
   - 读到的密钥、私钥、断言、`client_id:secret` 的 base64 形式、取到的访问令牌，都从本连接的错误信息与日志里替换为 `[redacted]`；SDK 的认证警告写进宿主日志，不写 `console`。
 - **prompts、completion**：core 的 `McpConnection` 实现了 `listPrompts`、`getPrompt`、`complete`，DSH adapter 不把它们暴露给模型，也不注册命令。
+- **状态服务 `mcpClient`**（0.3.0 起）：供其他插件用 `ctx.get('mcpClient')` 读取（契约在 `core/src/service.ts`，不依赖 SDK 的子路径 `@zhangliang0115/mcp-client-core/entry` 导出）。
+  - `list()`：每个已配置服务器一项，按名字排序：`state`（`disabled`、`invalid`、`skipped`、`connecting`、`retrying`、`connected`、`auth-rejected`）、`reason`（无效或跳过的原因，只写字段路径）、`conflict`（挡住它的 mcp-manager 服务器与「同名 / 同一端点」）、协议版本、已注册的工具全名、skill 数、失败次数、上次错误。`reason` 与上次错误里出现的 `headers`、`env` 值替换为 `[redacted]`。
+  - `restart(name)`：重连一个在运行的服务器，重置退避，也会解除「认证被拒」的暂停；对停用、无效或被跳过的服务器报错。
+  - `probe(name)`：用该服务器当前的条目另开一个连接（停用的也可以），列出工具与 skills 后关闭，不注册任何东西；30 秒上限。
+  - 任一视图变化后发事件 `mcp-client/status`（无参数）。
 
 ## 与 DSH 自带 MCP 的边界
 
 | 组件 | 职责 | 本插件的关系 |
 |---|---|---|
 | `dsh-mcp-client` | 一个服务器一个实例，capabilities 为空，超时 60 秒 | 并存；只复用它导出的 `createMcpToolDefinition` |
-| `mcp-manager` | 设置页里的服务器清单 | 只读：本插件启动和 `mcp-manager/status` 变化时读取，同名或同一端点（URL，或命令加参数）且未停用的服务器本插件不连 |
-| `mcp-ui` | 设置页界面、并行与禁用名单 | 不改；`mcp-ui` 的禁用名单靠 `tools/pre-execute` 拒绝，对本插件注册的工具同样有效 |
+| `mcp-manager` | DSH 自带客户端的服务器清单 | 只读：本插件启动和 `mcp-manager/status` 变化时读取，同名或同一端点（URL，或命令加参数）且未停用的服务器本插件不连 |
+| `mcp-ui` | 设置页界面、并行与禁用名单 | mcp-ui 0.3.0 起经设置命名空间 `mcp-client` 读写本插件的 `servers`，经服务 `mcpClient` 显示状态、重启与探测；并行与禁用名单按工具全名生效，对本插件注册的工具同样有效（无头 DSH 实测见 ADR 0012） |
 | `code-mode` | `run_code` 执行器 | 不改；本插件的工具与其他工具一样经过流水线 |
 
 **同一服务器不连两次**：要让某个服务器走本插件，先在 `mcp-manager`（设置页「MCP」）里停用它，再写进本插件的 `servers`。停用后本插件会自动连上，不需要重启。
 
 ## 配置
 
-插件行 id 为 `mcp-client`，配置在 profile 的 `cordis.patch.yml` 里该行的 `config` 下：
+插件行 id 为 `mcp-client`，配置在 profile 的 `cordis.patch.yml` 里该行的 `config` 下。`servers` 是 volatile 字段：在设置页「MCP」里改（或经 `ctx.remote.settings.mutate('mcp-client', …)` 改）后立即生效，只重连改动了的服务器，不重载插件。`headers` 与 `env` 的值在设置里是 secret：设置页与远程设置读取都拿不到值，只知道键名与是否有值。
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
@@ -63,10 +68,12 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 | `servers.<name>.auth.clientSecretRef` | `client-credentials` 必填 | 客户端密钥的凭据名（`[A-Za-z_][A-Za-z0-9_]*`） |
 | `servers.<name>.auth.privateKeyRef`、`algorithm` | `private-key-jwt` 必填 | PKCS#8 PEM 私钥的凭据名；`RS256`/`RS384`/`RS512`/`PS256`/`PS384`/`PS512`/`ES256`/`ES384`/`ES512` |
 | `servers.<name>.auth.assertionRef` | `static-jwt` 必填 | 预签 JWT 断言的凭据名 |
-| `listen` | `true` | 是否打开 `subscriptions/listen` |
+| `servers.<name>.listen` | 插件级 `listen` | 这个服务器是否打开 `subscriptions/listen` |
+| `servers.<name>.skills` | 插件级 `skills` | 是否把这个服务器的 MCP skills 交给 DSH |
+| `listen` | `true` | 各服务器 `listen` 的默认值；不是 volatile，设置页改不了，改它要编辑 profile 并重启 |
+| `skills` | `true` | 各服务器 `skills` 的默认值；同上 |
 
 `headers`、`env` 的值和 `args` 的元素允许缺失（例如 `!!js process.env.X` 而 `X` 没有设置）。缺失时插件照常激活，只跳过这一个服务器，写一条 warn 日志 `mcp-client(<name>): skipped: servers.<name>.<字段路径>: no value ...`，日志只有字段路径、不含任何值；其余服务器照常连接。补上值并让配置重新加载（或重启 DSH）后，这个服务器会连上。非字符串的值仍然报配置错误。
-| `skills` | `true` | 是否把 MCP skills 交给 DSH |
 
 ## 网络
 
@@ -80,7 +87,7 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 - **只支持 2026-07-28**：旧版服务器请继续用 DSH 自带客户端。
 - **stdio 的服务器端请求**：2026-07-28 没有服务器到客户端的请求通道，服务器提问只经 `input_required`。
 - **订阅资源更新**：`resourceSubscriptions` 由 core 支持，adapter 没有让模型订阅具体资源的入口。
-- **桌面版界面**：设置页没有本插件的界面，`servers` 需要手写在 profile 配置里。
+- **设置页**：本插件自己没有界面；`servers` 由 mcp-ui 0.3.0 的设置页管理，没装 mcp-ui 时手写在 profile 配置里。写入期只做 schema 校验，条目规则（传输字段、URL、`auth`）由设置页在写入前用本插件 core 的同一套规则检查；手写的无效条目在服务里显示为 `invalid`，不影响其他服务器。
 - **凭据模板**：`headers`、`env` 等字段不展开 DSH 的 `${credential:…}` 模板；凭据只经 `auth` 的 `*Ref` 字段读取。
 - **子 agent 的提问**：DSH 的 `userQuestions.ask` 拒绝子 agent 发起的提问（`DELEGATED_CALLER`），子 agent 调用的工具若要求用户输入，本插件回答 `cancel`。
 - **tools/list 的 `ttlMs` 为 0 时**：已注册的工具保持到 `list_changed` 或重连，不在每次调用后重新获取；`ttlMs` 大于 0 时，过期后在下一次调用结束后重新获取，列表没变就不重新注册。
@@ -88,8 +95,9 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 ## 结构
 
 ```text
-core/  McpConnection（协商、工具、tasks、MRTR、listen、skills、prompts、OAuth 与脱敏）、elicitation 映射、服务器条目与冲突判定、skill 命名
-dsh/   Cordis 插件：工具注册、skill 提供方、资源与系统提示词、用户提问、mcp-manager 冲突检查
+core/  McpConnection（协商、工具、tasks、MRTR、listen、skills、prompts、OAuth 与脱敏）、elicitation 映射、服务器条目与冲突判定、skill 命名、mcpClient 服务契约
+       src/entry.ts：不加载 SDK 与 Node 内置模块的子路径（条目与 auth 校验、冲突判定、服务契约），设置页的浏览器 bundle 用它
+dsh/   Cordis 插件：工具注册、skill 提供方、资源与系统提示词、用户提问、mcp-manager 冲突检查、mcpClient 服务
 ```
 
 core 的 stdio 端到端测试用 `core/test/fixture/stdio-server.ts`：一个讲 2026-07-28 的最小 stdio 服务器（`server/discover`、`tools/list`、`tools/call`），能回显自己的 cwd、argv 与环境变量，也能按要求退出。

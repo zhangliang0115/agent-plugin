@@ -17,6 +17,9 @@ function fakeSource(): FakeSource {
   return {
     list: () => servers.map(name => ({ name, configured: true, status: { state: 'connected', toolCount: 1 } })),
     definitions: () => definitions.map(name => ({ name, description: 'd' })),
+    clientViews: () => [],
+    restartClient: async () => ({ ok: true as const }),
+    probeClient: async () => ({ ok: false as const, message: 'none' }),
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

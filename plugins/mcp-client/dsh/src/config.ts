@@ -1,6 +1,7 @@
 /**
  * Plugin configuration. `servers` is volatile so it shows up in DSH settings
- * under the row id `mcp-client` and can change without a restart. @module
+ * under the row id `mcp-client` and can change without a restart. Header and
+ * env values are settings secrets: the remote settings view omits them. @module
  */
 import z from '@deepseek-ai/schemastery';
 import { AUTH_TYPES, DEFAULT_TOOL_CALL_TIMEOUT_MS, JWT_ALGORITHMS } from '@zhangliang0115/mcp-client-core';
@@ -18,13 +19,13 @@ export interface ServerEntryConfig {
   command?: string;
   /** stdio: arguments, passed without shell interpolation. */
   args?: string[];
-  /** stdio: extra environment on top of the scrubbed parent environment. */
+  /** stdio: extra environment on top of the scrubbed parent environment. Values are hidden from the settings view. */
   env?: Record<string, string>;
   /** stdio: working directory of the child process. */
   cwd?: string;
   /** streamable-http: MCP endpoint URL. */
   url?: string;
-  /** streamable-http: extra request headers (for example `Authorization`). Values are literal. */
+  /** streamable-http: extra request headers (for example `Authorization`). Values are literal and hidden from the settings view. */
   headers?: Record<string, string>;
   /** Whether to connect this server. */
   enabled?: boolean;
@@ -38,14 +39,18 @@ export interface ServerEntryConfig {
    * the process environment; the configuration never holds a secret value.
    */
   auth?: AuthInput;
+  /** Open `subscriptions/listen` for this server. Absent: the plugin-level `listen`. */
+  listen?: boolean;
+  /** Publish this server's MCP skills. Absent: the plugin-level `skills`. */
+  skills?: boolean;
 }
 
 export interface PluginConfig {
   /** MCP servers keyed by name; the key becomes the `mcp__<name>__` tool namespace. */
   servers: VolatileValue<Record<string, ServerEntryConfig>>;
-  /** Open `subscriptions/listen` for list changes the server advertises. */
+  /** Default of each server's `listen`: open `subscriptions/listen` for list changes the server advertises. */
   listen: boolean;
-  /** Publish MCP skills (`io.modelcontextprotocol/skills`) to the DSH skill registry. */
+  /** Default of each server's `skills`: publish MCP skills (`io.modelcontextprotocol/skills`) to the DSH skill registry. */
   skills: boolean;
 }
 
@@ -55,15 +60,17 @@ export interface PluginConfig {
  * core skips that one server and logs the field path.
  */
 const MaybeString = z.string();
+/** A header or env value: may be absent like {@link MaybeString}, and never sent to a settings page. */
+const SecretString = z.string().role('secret');
 
 const EntrySchema = z.object({
   transport: z.union(['stdio', 'streamable-http']).required(),
   command: z.string(),
   args: z.array(MaybeString),
-  env: z.dict(MaybeString),
+  env: z.dict(SecretString),
   cwd: z.string(),
   url: z.string(),
-  headers: z.dict(MaybeString),
+  headers: z.dict(SecretString),
   enabled: z.boolean().default(true),
   toolCallTimeoutMs: z.natural().min(1).default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
   skillPrefix: z.string(),
@@ -77,6 +84,8 @@ const EntrySchema = z.object({
     algorithm: z.union([...JWT_ALGORITHMS]),
     assertionRef: z.string(),
   }),
+  listen: z.boolean(),
+  skills: z.boolean(),
 });
 
 export const Config = z.object({

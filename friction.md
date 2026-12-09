@@ -173,3 +173,17 @@
 - 状态：已规避
 - 现象：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/bin/node` 是 shell 包装，`exec "$DSH_DESKTOP_NODE_EXECUTABLE"`；在终端里直接跑报 `exec: : not found`。
 - 处理：用 `ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" <script.mjs>`，`process.version` 为 v24.21.0；脚本要先打成 `.mjs`，不直接跑 `.ts`。
+
+## 2026-12-09 mcp-client core 的子路径不能带 Node 内置模块
+- 状态：已解决
+- 现象：mcp-ui 的浏览器 bundle 引用 `@zhangliang0115/mcp-client-core/entry` 后 esbuild 报 `Could not resolve "node:crypto"`：`tool-name.ts` 用 `createHash`。只拦 `@modelcontextprotocol/*` 的测试没有发现。
+- 处理：`entry.ts` 不再导出 `publicToolName`；`test/entry.test.ts` 在子进程里同时拦 `@modelcontextprotocol/*` 与 `node:*` 再加载该模块。
+
+## 2026-12-09 设置读取的 value 带 schema 默认值
+- 状态：已规避
+- 现象：`settings.describe` 的 `value` 来自 `effectiveConfig`，mcp-client 每个条目都带 `toolCallTimeoutMs: 120000`、`enabled: true`、`auth: {}`、`env: {}`、`headers: {}`，与用户写的分不开（`user` 层才是原始配置）。
+- 处理：编辑时按字段比较，表单里留空的超时不发 `unset`，空的 `auth` 当作没有 OAuth；`docs/hosts/dsh.md`「设置读写与 secret」。
+
+## 2026-12-09 issue #16 是 status:idea，派发说明要求开发
+- 状态：未解决（待用户设置标签或拆 issue）
+- 现象：AGENTS.md 要求开发某个 issue 前它是 `status:ready`（只由用户设置）；#16 的第 2 项「是否让 mcp-ui 同时管理 mcp-client 的 servers」仍写「待用户决定」。派发说明转述了用户「要改」，改动只留在工作区，提交前需要补标签。

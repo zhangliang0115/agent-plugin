@@ -109,3 +109,22 @@ test('a header, env or arg without a value is reported by path, without any valu
 test('an empty string header is a value, not a missing one', () => {
   assert.deepEqual(normalizeEntry('a', { transport: 'streamable-http', url: 'https://x/mcp', headers: { 'X-Empty': '' } }).headers, { 'X-Empty': '' });
 });
+
+test('listen and skills default to the plugin-level values and an entry may override them', () => {
+  const plain = normalizeEntry('a', http);
+  assert.equal(plain.listen, true);
+  assert.equal(plain.skills, true);
+  const defaults = normalizeEntry('a', http, { listen: false, skills: false });
+  assert.equal(defaults.listen, false);
+  assert.equal(defaults.skills, false);
+  const own = normalizeEntry('a', { ...http, listen: true, skills: false }, { listen: false, skills: true });
+  assert.equal(own.listen, true);
+  assert.equal(own.skills, false);
+});
+
+test('a conflict names the mcp-manager server and whether the name or the endpoint matched', () => {
+  const byName = findManagerConflicts({ repl: normalizeEntry('repl', http) }, [{ name: 'repl', enabled: true }]);
+  assert.deepEqual([byName[0]!.server, byName[0]!.kind], ['repl', 'name']);
+  const byUrl = findManagerConflicts({ mine: normalizeEntry('mine', http) }, [{ name: 'other', enabled: true, url: http.url }]);
+  assert.deepEqual([byUrl[0]!.server, byUrl[0]!.kind], ['other', 'endpoint']);
+});

@@ -2,7 +2,7 @@
 
 ## DSH
 
-本节的构建、打包和独立 DSH home 里的命令行安装已实测（2026-12-09，DSH 0.2.2-rc.5，macOS）。桌面版 `desktop` profile 的「添加插件」未实测，标注见各小节。
+本节的构建、打包和独立 DSH home 里的命令行安装已实测（2026-12-09，DSH 0.2.2-rc.5，macOS；0.3.0 与 mcp-ui 0.3.0 同装的无头验证见下文「用设置页管理」）。桌面版 `desktop` profile 的「添加插件」与设置页界面未实测，标注见各小节。
 
 ### 前置条件
 
@@ -12,6 +12,7 @@
 - Node：`>= 22.19`（检查：`node -v`）。pnpm：仓库锁定 `10.6.3`（检查：`pnpm -v`）。
 - `<repo>` 是本仓库的绝对路径，用 `git rev-parse --show-toplevel` 在仓库内获取。
 - 要连接的 MCP 服务器支持协议 2026-07-28。旧版服务器继续用 DSH 自带的 MCP 客户端。
+- 版本配套：要在设置页「MCP」里管理本插件的服务器，同时装 mcp-ui `>= 0.3.0`。mcp-ui 0.2.x 看不到本插件的服务器；本插件 0.2.x 没有 `mcpClient` 服务，mcp-ui 0.3.0 只显示 mcp-manager 的服务器并提示没有检测到本插件。
 
 ### 构建与打包
 
@@ -28,10 +29,10 @@ pnpm install
 ```bash
 pnpm run build
 mkdir -p /tmp/mcp-client-pkg && pnpm pack --pack-destination /tmp/mcp-client-pkg
-tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.3.tgz
+tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.3.0.tgz
 ```
 
-预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.3.tgz`。
+预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.3.0.tgz`。
 
 ### 安装到测试 profile（命令行）
 
@@ -42,7 +43,7 @@ test -d "${DSH_HOME:-$HOME/.dsh}/profiles/<profile>" || "<dsh>" --profile <profi
 "<dsh>" plugin --profile <profile> add <tgz>
 ```
 
-第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.2.3`。
+第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.3.0`。
 
 ### 安装到桌面版（未实测）
 
@@ -81,6 +82,22 @@ mcp-client(<name>): skipped: servers.<name>.headers.Authorization: no value (for
 ```
 
 日志只写字段路径，不写值。在启动 DSH 的环境里设置该变量后重启 DSH（或修改这一项配置让它重新加载），这个服务器会连上。
+
+每个服务器还可以写 `listen: false` 或 `skills: false`，只对这个服务器关闭 `subscriptions/listen` 或 MCP skills；不写时用插件级的 `listen`、`skills`（默认都是 `true`）。
+
+#### 用设置页管理（mcp-ui 0.3.0，界面未实测）
+
+装了 mcp-ui 0.3.0 后，设置页「MCP」分两区：「mcp-manager（DSH 自带客户端）」与「mcp-client（新协议）」。在后一区添加、编辑、删除、启停、重启、探测本插件的服务器，保存后立即生效，不用重启 DSH。
+
+- 请求头与环境变量的值不显示，编辑时显示为 `••••••`，保持不变即保留原值（包括 `!!js process.env.X` 这类写法）。新值写成 `${env:<变量名>}`，保存为 `!!js process.env.<变量名>`，不把明文写进 `cordis.patch.yml`。
+- `auth` 只填凭据名。
+- 被跳过的服务器显示原因：mcp-manager 里同名或同一端点的服务器仍启用时，提示到 mcp-manager 区停用哪一条。
+
+无头验证（2026-12-09，DSH 0.2.2-rc.5，独立 `DSH_HOME`，本插件 0.3.0 + mcp-ui 0.3.0 + code-mode 0.5.0 + 一个只用于验证的探针插件）：
+
+- 服务 `mcpClient` 列出 4 个服务器：`fx`、`repl` 为 `connected`（协议 2026-07-28，各 2 个工具），`dup` 为 `skipped`（`conflict: { server: dupmgr, kind: endpoint }`），`gap` 为 `skipped`（`servers.gap.env.MISSING: no value`）。
+- `ctx.settings.describe({ redactSecrets: true })` 的 `mcp-client` 命名空间不含 `env` 的值，`secrets` 为 `fx.env.FX_TOKEN set: true`、`gap.env.MISSING set: false`；报告与会话文件里检索令牌值无命中。
+- `ctx.settings.mutate('mcp-client', …)` 新增服务器 `late`，658 ms 后 `connected`；再写 `enabled: false` 后为 `disabled`、工具注销；写入后 `cordis.patch.yml` 里 `FX_TOKEN: !!js process.env.MCPUI_TOKEN` 原样保留。
 
 #### OAuth（不需要浏览器，可选）（对真实授权服务器已测，DSH 桌面版内未实测）
 
@@ -130,7 +147,7 @@ mcp-client(<name>): skipped: servers.<name>.headers.Authorization: no value (for
 
 profile 没有加载凭据服务时，插件只读进程环境变量。改了凭据值后插件会自动重连该服务器。
 
-**同一个服务器不能同时由 `mcp-manager` 和本插件连接。** `mcp-manager` 里已启用的同名或同一端点的服务器，本插件会跳过并在日志里写 `mcp-client(<name>): not connected: ...`。要切到本插件，先在设置页「MCP」里停用该服务器。
+**同一个服务器不能同时由 `mcp-manager` 和本插件连接。** `mcp-manager` 里已启用的同名或同一端点的服务器，本插件会跳过并在日志里写 `mcp-client(<name>): not connected: ...`；设置页的 mcp-client 区显示「已跳过」与原因。要切到本插件，先在设置页「MCP」的 mcp-manager 区停用该服务器。
 
 ### 验证
 
@@ -177,4 +194,5 @@ grep -o 'mcp__<name>__[A-Za-z0-9_-]*' /tmp/mcpc.jsonl | sort -u
 - 日志 `Authorization server mismatch` → `issuer` 与服务器宣称的授权服务器不一致；按上表重新取 `issuer`。
 - 日志 `servers.<name>.auth...` → 配置字段写错：字段不属于所选 `type`、缺必填字段，或 `*Ref` 里写成了值而不是名字。
 - `--dump-config` 报 YAML 解析错误，指向 `- id: mcp-client` → 文件里还留着 `[]` 一行。
-- 工具出现但 skill 没有出现 → 服务器没有声明 `io.modelcontextprotocol/skills`，或 profile 没有挂载 `dsh-skill`。
+- 工具出现但 skill 没有出现 → 服务器没有声明 `io.modelcontextprotocol/skills`，或 profile 没有挂载 `dsh-skill`，或这个服务器写了 `skills: false`。
+- 设置页没有 mcp-client 区，提示「没有检测到 mcp-client 插件」→ 本插件没有激活或版本低于 0.3.0。用上文 `--dump-config` 检查行是否存在，再看日志里有没有激活失败。

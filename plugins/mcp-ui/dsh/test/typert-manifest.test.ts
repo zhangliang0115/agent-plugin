@@ -42,3 +42,32 @@ test('the watch invocation is a direct stream with a strict result codec', () =>
   assert.ok((watch?.result.typeSymbol ?? '').length > 0);
   assert.equal(typeof watch?.result.create, 'function');
 });
+
+test('restartClient and probeClient are direct strict methods taking the server name, listed as service members', () => {
+  const byMethod = new Map(TYPERT.invocations.map(invocation => [invocation.method, invocation]));
+  for (const method of ['restartClient', 'probeClient']) {
+    const invocation = byMethod.get(method);
+    assert.equal(invocation?.id, `@zhangliang0115/mcp-ui#mcpTools/${method}`);
+    assert.equal(invocation?.service, 'mcpTools');
+    assert.equal(invocation?.invocation.kind, 'direct');
+    assert.equal(invocation?.mode, undefined, `${method} is not a stream`);
+    assert.equal(invocation?.result.mode, 'strict');
+    assert.deepEqual(invocation?.parameters.map(parameter => parameter.name), ['name']);
+    const parameter = invocation?.parameters[0] as unknown as { codec: { create: unknown }; strictCodec: { create: unknown } };
+    assert.equal(typeof parameter.codec.create, 'function');
+    assert.equal(typeof parameter.strictCodec.create, 'function');
+  }
+  const members = TYPERT.model.services[0]?.members.map(member => member.name);
+  assert.deepEqual(members, ['watch', 'restartClient', 'probeClient']);
+});
+
+test('the watch result codec keeps the source and the mcp-client detail', () => {
+  const [watch] = TYPERT.invocations;
+  const schema = (watch!.result as unknown as { create(): { parse(value: unknown): unknown } }).create();
+  const parsed = schema.parse([{
+    source: 'mcp-client', name: 'repl', configured: true, status: { state: 'skipped', reason: 'r' }, tools: [], truncated: false,
+    client: { transport: 'streamable-http', enabled: true, conflict: { server: 'repl', kind: 'name' } },
+  }]) as { source: string; client: { conflict: unknown } }[];
+  assert.equal(parsed[0]?.source, 'mcp-client');
+  assert.deepEqual(parsed[0]?.client.conflict, { server: 'repl', kind: 'name' });
+});

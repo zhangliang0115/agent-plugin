@@ -71,8 +71,8 @@ test('keeps a configured server with no tools and a disabled server as an empty 
 
   // Assert
   assert.deepEqual(joined, [
-    { name: 'off', configured: true, status: { state: 'disabled' }, tools: [], truncated: false },
-    { name: 'idle', configured: false, status: { state: 'connecting', attempt: 0 }, tools: [], truncated: false },
+    { source: 'mcp-manager', name: 'off', configured: true, status: { state: 'disabled' }, tools: [], truncated: false },
+    { source: 'mcp-manager', name: 'idle', configured: false, status: { state: 'connecting', attempt: 0 }, tools: [], truncated: false },
   ]);
 });
 

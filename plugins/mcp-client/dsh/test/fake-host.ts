@@ -75,7 +75,10 @@ export class FakeHost {
     return () => undefined;
   }
 
+  readonly emitted: string[] = [];
+
   emit(event: string, ...args: unknown[]): void {
+    this.emitted.push(event);
     for (const l of this.listeners.get(event) ?? []) void l(...args);
   }
 
@@ -87,6 +90,16 @@ export class FakeHost {
 
   get(name: string): any {
     return this.services[name];
+  }
+
+  /** Cordis `ctx.provide(name, value)`: the service becomes visible to `get`. */
+  provide(name: string, value: unknown): void {
+    this.services[name] = value;
+  }
+
+  /** How many times `event` was emitted. */
+  count(event: string): number {
+    return this.emitted.filter((e) => e === event).length;
   }
 
   inject(deps: string[], callback: (inner: any) => void): void {

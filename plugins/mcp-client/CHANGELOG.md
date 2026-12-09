@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.3.0（2026-12-09）
+
+- 新增：服务 `mcpClient`（`ctx.get('mcpClient')`）：`list()` 给出每个已配置服务器的状态（`disabled`、`invalid`、`skipped`、`connecting`、`retrying`、`connected`、`auth-rejected`）、原因、mcp-manager 冲突、协议版本、工具全名、skill 数；`restart(name)` 重连并重置退避（也解除「认证被拒」的暂停）；`probe(name)` 另开连接列出工具与 skills 后关闭。任一视图变化后发事件 `mcp-client/status`。服务在等首批连接之前提供。
+- 新增：每个服务器可写 `listen`、`skills`，不写时用插件级的值。条目字段在 `servers` 这个 volatile 字段里，设置页改了即生效；插件级 `listen`、`skills` 不变，仍需重启。skill 提供方现在总是注册，按服务器的 `skills` 决定是否列出。
+- 变更：`headers`、`env` 的值在 schema 里标为 `role('secret')`。DSH 远程设置读取（设置页）拿不到这些值，只知道键名与是否有值；运行时行为不变。
+- 变更：冲突判定结果带上 mcp-manager 一侧的服务器名与匹配方式（`server`、`kind: name | endpoint`）。
+- core：新增子路径 `@zhangliang0115/mcp-client-core/entry`，不加载 MCP SDK 与 Node 内置模块，导出条目与 auth 校验、冲突判定、服务契约；auth 的校验部分从 `auth.ts` 拆到 `auth-rules.ts`，原导出不变。
+- 配套：设置页管理需要 mcp-ui `>= 0.3.0`。clientInfo 版本改为 0.3.0。
+
 ## 0.2.3（2026-12-09）
 
 - 文档：README 与 INSTALL.md 的 OAuth 小节写明，预签断言（`static-jwt`）在要求断言只能使用一次的授权服务器上，令牌过期后无法再取新令牌，长期运行请用 `private-key-jwt`。实测依据：oidc-provider 9.16.1 报 `invalid_client: client assertion tokens must only be used once`。

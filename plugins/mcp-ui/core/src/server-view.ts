@@ -27,6 +27,8 @@ export interface StoredEntryLike {
 
 /** One row of the server list. */
 export interface ServerRow {
+  /** Which client runs the server. */
+  readonly source: 'mcp-manager' | 'mcp-client';
   readonly name: string;
   readonly configured: boolean;
   readonly transport: string | undefined;
@@ -61,9 +63,13 @@ export function statusTone(state: string | undefined): StatusTone {
       return 'ok';
     case 'connecting':
     case 'reconnecting':
+    case 'retrying':
+    case 'skipped':
     case 'waiting-credentials':
       return 'warn';
     case 'failed':
+    case 'invalid':
+    case 'auth-rejected':
       return 'error';
     default:
       return 'idle';
@@ -81,7 +87,14 @@ export function statusLabel(status: StatusLike): string {
     case 'connecting':
       return '连接中';
     case 'reconnecting':
+    case 'retrying':
       return `重连中（第 ${String(status.attempt ?? 0)} 次）`;
+    case 'skipped':
+      return '已跳过';
+    case 'invalid':
+      return '配置有误';
+    case 'auth-rejected':
+      return '认证被拒';
     case 'waiting-credentials':
       return '等待凭据';
     case 'disabled':
@@ -122,6 +135,7 @@ export function buildServerRows(
     const view = viewByName.get(name);
     const status = view?.status;
     return {
+      source: 'mcp-manager',
       name,
       configured: true,
       transport: entry.transport,
@@ -133,6 +147,7 @@ export function buildServerRows(
   const unconfigured = views
     .filter(view => !view.configured || !(view.name in entries))
     .map((view): ServerRow => ({
+      source: 'mcp-manager',
       name: view.name,
       configured: false,
       transport: undefined,
@@ -141,4 +156,71 @@ export function buildServerRows(
       status: view.status,
     }));
   return [...configured, ...unconfigured];
+}
+
+/** One live view with its source, as the page holds it. */
+export interface SourcedViewLike extends ServerViewLike {
+  readonly source: 'mcp-manager' | 'mcp-client';
+}
+
+/**
+ * Rows of the mcp-client section: every stored entry in name order, labelled
+ * from the client's live view of the same name.
+ * @param entries - stored mcp-client entries keyed by server name.
+ * @param views - the latest list; only `mcp-client` views are used.
+ */
+export function buildClientRows(
+  entries: Readonly<Record<string, StoredEntryLike>>,
+  views: readonly SourcedViewLike[],
+): ServerRow[] {
+  const viewByName = new Map(views.filter(view => view.source === 'mcp-client').map(view => [view.name, view]));
+  return Object.keys(entries).sort().map((name): ServerRow => {
+    const entry = entries[name] as StoredEntryLike;
+    const status = entry.enabled ? viewByName.get(name)?.status : { state: 'disabled' };
+    return {
+      source: 'mcp-client',
+      name,
+      configured: true,
+      transport: entry.transport,
+      enabled: entry.enabled,
+      label: status === undefined ? idleLabel(entry.enabled) : statusLabel(status),
+      status,
+    };
+  });
+}
+
+/** What {@link conflictHint} reads about a server. */
+export interface ConflictSubject {
+  readonly name: string;
+  readonly source: 'mcp-manager' | 'mcp-client';
+  /** For an mcp-manager row: whether the entry is enabled. */
+  readonly enabled?: boolean;
+  /** For an mcp-client row: the mcp-manager server that keeps it from connecting. */
+  readonly conflict?: { readonly server: string; readonly kind: 'name' | 'endpoint' };
+}
+
+function matchLabel(kind: 'name' | 'endpoint'): string {
+  return kind === 'name' ? '同名' : '连接同一端点';
+}
+
+/**
+ * The line that tells the user which side to disable when both clients name
+ * the same server. Undefined when there is nothing to say.
+ * @param subject - the row being drawn.
+ * @param clients - every mcp-client server, with its conflict when skipped.
+ */
+export function conflictHint(subject: ConflictSubject, clients: readonly ConflictSubject[]): string | undefined {
+  if (subject.source === 'mcp-client') {
+    const c = subject.conflict;
+    if (c === undefined) return undefined;
+    return `mcp-manager 中的「${c.server}」仍启用（${matchLabel(c.kind)}），所以这里没有连接。要改用 mcp-client，请在上方 mcp-manager 区域停用「${c.server}」。`;
+  }
+  const blocked = clients.find(client => client.conflict?.server === subject.name);
+  if (blocked?.conflict !== undefined) {
+    return `mcp-client 中的「${blocked.name}」因与这一条${matchLabel(blocked.conflict.kind)}而被跳过。两边只能启用一个：要用 mcp-client，请停用这一条。`;
+  }
+  if (subject.enabled === false && clients.some(client => client.name === subject.name)) {
+    return `这一条已停用，同名服务器由 mcp-client 连接。`;
+  }
+  return undefined;
 }

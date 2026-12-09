@@ -119,9 +119,18 @@ dsh --profile <name> --json "<task>"          # profile 含 dsh-headless 时：�
 - **用户提问**：`ctx.userQuestions.ask({ questions, agent?, signal? })`（`dsh-user-questions/src/index.ts:291`）。没有应答端时报 `UserQuestionError`，`code` 为 `NO_PROVIDER`；传了 `agent` 时它必须是当前活着的根 agent，子 agent 会报 `DELEGATED_CALLER`。
 - **工具定义的 `timeoutMs`**：可选，省略即没有宿主层截止时间（`dsh-tools/src/contracts.ts:64-70`）。
 
+## 设置读写与 secret（rc.5，2026-12-09 核对）
+来源：`app.asar` 解包后 `dsh/node_modules/@deepseek-ai/` 下的源码与文档；最后两条为无头实测（独立 `DSH_HOME`，DSH 0.2.2-rc.5）。
+- **只改 volatile 字段不重载插件**：Loader 比较原始配置时忽略 volatile 字段；只有 volatile 变化时解析校验后把新值提交到运行中的引用，向该插件实例发一次 `loader/volatile-update`（参数是变化路径数组），不走 `internal/update`；普通字段同时变化时照常重载（`dsh/docs/cordis-tutorial/05-config.md:93`）。mcp-manager 以同一事件重新对账（`dsh-mcp-manager/src/index.ts:252`）。
+- **设置命名空间只有 volatile 字段**：`volatileForm` 只投影 volatile 子树（`dsh-settings/src/schema.ts:37-47`）；写非 volatile 路径报 `Config field "<path>" is not volatile`（`dsh-settings/src/index.ts:389`、`:407`）。
+- **读取给的是求值后的配置**：`describe` 的 `value` 来自 `fiber.effectiveConfig`（含 schema 默认值，`!!js` 已求值）；远程读取一律 `redactSecrets: true`，只去掉 `role('secret')` 字段，另给 `secrets: [{ path, set }]`（`dsh-settings/src/index.ts:319-331`、`redact.ts:51-80`、`dsh-api-settings-controller/src/index.ts:57`、`:103`）。没有 secret 标记的字段（例如 mcp-manager 的 `headers`、`env`）会把 `!!js process.env.X` 的结果明文交给浏览器。dict 的值标 `z.string().role('secret')` 时按键去除，`secrets` 列出每个键。
+- **写入**：`mutate` 按路径逐条应用，叶子值不做类型检查（`dsh-settings/src/index.ts:86-110`）；配置编辑器写盘前 `fiber.resolveConfig(next)` 只按 schema 校验，原样保留未触及字段里的 `{ __jsExpr }`，并在 YAML 里还原成 `!!js`（`dsh-config-editor/src/index.ts:103`、`:129-130`）；整条 `set` 一个对象会丢掉被 redact 的值。
+- **实测**：对 mcp-client 的 `servers` 做 `settings.mutate` 新增一个 stdio 服务器，658 ms 后已连接；之后 profile 文件里其他条目的 `!!js process.env.X` 原样保留。
+- **实测**：headless 模板默认不挂 `mcp-manager`；在 profile 的 `cordis.patch.yml` 里 `insert` 一行 `id: mcp-manager`、`name: '@deepseek-ai/dsh-mcp-manager'` 即可挂上；实测它的自带客户端连上了一个只讲 2026-07-28 的 stdio 服务器（原因推断为自带客户端用 `versionNegotiation: { mode: 'auto' }`，见 `dsh-mcp-client/src/connection.ts:285`，未单独验证）。
+
 ## 本项目约定
 - adapter 目录 `plugins/<name>/dsh/` 是一个独立 workspace 包。
-- 锁定的 DSH 版本：`code-mode`、`mcp-ui` 为 `0.2.2-rc.3`，`mcp-client` 为 `0.2.2-rc.5`（精确版本写在各 `plugins/*/dsh/package.json` 的 `peerDependencies` 与 `devDependencies` 中）。两者不一致，前两个插件在 rc.5 上没有重新验证。
+- 锁定的 DSH 版本：`code-mode`、`mcp-ui` 为 `0.2.2-rc.3`，`mcp-client` 为 `0.2.2-rc.5`（精确版本写在各 `plugins/*/dsh/package.json` 的 `peerDependencies` 与 `devDependencies` 中）。两者不一致；mcp-ui 0.3.0 与 code-mode 0.5.0 在 rc.5 上做过一次无头验证（ADR 0012），锁定版本未改。
 
 ## 已知问题
 - `--json` 事件流只记录外层工具调用。`run_code` 里的子调用不出现在事件流中，只能通过流水线监听器观察（`friction.md`）。

@@ -1,9 +1,10 @@
 /**
- * Browser data access for the MCP page: reads the manager's server entries and
- * this plugin's parallel list from Settings, and writes changes back with
- * revision fences. Pure over a remote-shaped object, so it runs under node:test. @module
+ * Browser data access for the MCP page: reads the manager's server entries,
+ * mcp-client's server entries (when that plugin is loaded) and this plugin's
+ * tool lists from Settings, and writes changes back with revision fences.
+ * Pure over a remote-shaped object, so it runs under node:test. @module
  */
-import type { ServerEntry } from '@zhangliang0115/mcp-ui-core';
+import { CLIENT_NAMESPACE, readClientNamespace, type ClientNamespace, type ClientPathOp, type ServerEntry } from '@zhangliang0115/mcp-ui-core';
 
 /** Settings namespace of the official manager. Its row id is `mcp-manager`. */
 export const MANAGER_NAMESPACE = 'mcp-manager';
@@ -31,6 +32,8 @@ export interface NamespaceLike {
   readonly ns: string;
   readonly revision: number;
   readonly value: unknown;
+  /** Secret positions the redacted `value` leaves out, and whether each holds a value. */
+  readonly secrets?: readonly { readonly path: readonly string[]; readonly set: boolean }[];
 }
 
 /** The part of `ctx.remote.settings` this page calls. */
@@ -48,6 +51,8 @@ export interface SettingsSnapshot {
   readonly disabledTools: readonly string[];
   /** Revision of the mcp-ui namespace; both tool lists live in it. */
   readonly parallelRevision: number;
+  /** mcp-client's entries; absent when mcp-client is not loaded. */
+  readonly client?: ClientNamespace;
 }
 
 /** One change to a manager server entry. */
@@ -85,6 +90,7 @@ export async function readSettings(remote: SettingsRemoteLike): Promise<RemoteRe
   }
   const managerValue = isRecord(manager.value) ? manager.value : {};
   const parallelValue = isRecord(parallel.value) ? parallel.value : {};
+  const client = findNamespace(described.value.namespaces, CLIENT_NAMESPACE);
   return {
     ok: true,
     value: {
@@ -94,8 +100,23 @@ export async function readSettings(remote: SettingsRemoteLike): Promise<RemoteRe
       parallelTools: stringArray(parallelValue.parallelTools),
       disabledTools: stringArray(parallelValue.disabledTools),
       parallelRevision: parallel.revision,
+      ...(client === undefined ? {} : { client: readClientNamespace(client) }),
     },
   };
+}
+
+/**
+ * Apply ops to mcp-client's namespace with the revision read before the edit.
+ * @param remote - the Settings remote.
+ * @param revision - `client.revision` from the last read.
+ * @param ops - from `clientEntryOps` or `clientServerChangeOps`.
+ */
+export async function writeClientOps(
+  remote: SettingsRemoteLike,
+  revision: number,
+  ops: readonly ClientPathOp[],
+): Promise<RemoteResult<unknown>> {
+  return remote.mutate(CLIENT_NAMESPACE, ops, revision);
 }
 
 /**

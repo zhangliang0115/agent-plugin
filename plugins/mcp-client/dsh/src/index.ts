@@ -3,6 +3,8 @@
  * built-in `dsh-mcp-client`. Servers are configured under this row's
  * `servers`; a server that `mcp-manager` already runs is skipped. @module
  */
+import { MCP_CLIENT_SERVICE } from '@zhangliang0115/mcp-client-core';
+import type { McpClientService } from '@zhangliang0115/mcp-client-core';
 import { Config } from './config.ts';
 import type { PluginConfig } from './config.ts';
 import type { HostContext } from './host.ts';
@@ -18,8 +20,9 @@ export const inject = ['tools'];
 const STARTUP_BUDGET_MS = 30_000;
 
 /**
- * Start the runtime; activation waits for the first connection attempts (at
- * most 30 s) so tools are registered before the first model step.
+ * Provide the `mcpClient` service, then start the runtime; activation waits
+ * for the first connection attempts (at most 30 s) so tools are registered
+ * before the first model step.
  * Kept `async`: Cordis treats a plain function with a prototype as a constructor.
  */
 export async function apply(ctx: HostContext, config: PluginConfig): Promise<void> {
@@ -29,6 +32,13 @@ export async function apply(ctx: HostContext, config: PluginConfig): Promise<voi
     skills: config.skills,
   });
   ctx.effect(() => () => runtime.dispose(), 'mcp-client.runtime');
+  // Provided before the first connections finish, so the settings page can show them connecting.
+  const service: McpClientService = {
+    list: () => runtime.list(),
+    restart: (server) => runtime.restart(server),
+    probe: (server, signal) => runtime.probe(server, signal),
+  };
+  ctx.provide(MCP_CLIENT_SERVICE, service);
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     runtime.start(),

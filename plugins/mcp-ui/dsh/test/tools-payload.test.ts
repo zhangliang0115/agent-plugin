@@ -11,6 +11,7 @@ const TOOL = {
 };
 
 const SERVER = {
+  source: 'mcp-manager',
   name: 'fs',
   configured: true,
   status: { state: 'connected', toolCount: 1 },
@@ -58,4 +59,12 @@ test('returns undefined when a server status has no state', () => {
 test('keeps an empty list of servers as an empty list', () => {
   // Act & Assert
   assert.deepEqual(parseToolsPayload([]), []);
+});
+
+test('accepts an mcp-client server with its detail, and refuses an unknown source or a malformed detail', () => {
+  const client = { ...SERVER, source: 'mcp-client', name: 'repl', client: { transport: 'streamable-http', enabled: true, protocolVersion: '2026-07-28', skillCount: 1 } };
+  assert.deepEqual(parseToolsPayload([SERVER, client]), [SERVER, client]);
+  assert.equal(parseToolsPayload([{ ...SERVER, source: 'other' }]), undefined);
+  assert.equal(parseToolsPayload([{ ...client, client: { enabled: 'yes' } }]), undefined);
+  assert.equal(parseToolsPayload([{ ...client, client: { enabled: true, conflict: { server: 'x', kind: 'other' } } }]), undefined);
 });

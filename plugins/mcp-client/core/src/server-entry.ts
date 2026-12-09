@@ -3,8 +3,8 @@
  * from being connected twice (once by DSH's built-in client, once here).
  * @module
  */
-import { normalizeAuth } from './auth.ts';
-import type { AuthInput, ServerAuth } from './auth.ts';
+import { normalizeAuth } from './auth-rules.ts';
+import type { AuthInput, ServerAuth } from './auth-rules.ts';
 
 /** The only protocol revision this client speaks. */
 export const PROTOCOL_VERSION = '2026-07-28';
@@ -56,7 +56,19 @@ export interface ServerEntryInput {
   skillPrefix?: string;
   /** streamable-http: non-interactive OAuth; absent means no OAuth. */
   auth?: AuthInput;
+  /** Open `subscriptions/listen` for this server; absent means the plugin-level default. */
+  listen?: boolean;
+  /** Publish this server's MCP skills; absent means the plugin-level default. */
+  skills?: boolean;
 }
+
+/** Plugin-level values an entry falls back to. */
+export interface EntryDefaults {
+  readonly listen: boolean;
+  readonly skills: boolean;
+}
+
+const DEFAULTS: EntryDefaults = { listen: true, skills: true };
 
 /** A validated entry with defaults filled in. */
 export interface ServerEntry {
@@ -71,6 +83,10 @@ export interface ServerEntry {
   readonly toolCallTimeoutMs: number;
   readonly protocolVersion: string;
   readonly skillPrefix: string;
+  /** Whether to open `subscriptions/listen`. */
+  readonly listen: boolean;
+  /** Whether to publish the server's MCP skills. */
+  readonly skills: boolean;
   /** Present only when configured, so an entry without auth serializes as before. */
   readonly auth?: ServerAuth;
 }
@@ -79,8 +95,9 @@ export interface ServerEntry {
  * Validate one entry and fill defaults. Throws with the offending field.
  * @param name - server key; becomes the `mcp__<name>__` tool namespace.
  * @param input - entry as written in settings.
+ * @param defaults - plugin-level `listen` and `skills`, used when the entry leaves them out.
  */
-export function normalizeEntry(name: string, input: ServerEntryInput): ServerEntry {
+export function normalizeEntry(name: string, input: ServerEntryInput, defaults: EntryDefaults = DEFAULTS): ServerEntry {
   const path = `servers.${name}`;
   if (!SERVER_NAME_PATTERN.test(name)) throw new Error(`${path}: server name must match ${String(SERVER_NAME_PATTERN)}`);
   for (const field of ['command', 'cwd', 'url'] as const) {
@@ -101,6 +118,8 @@ export function normalizeEntry(name: string, input: ServerEntryInput): ServerEnt
     toolCallTimeoutMs: input.toolCallTimeoutMs ?? DEFAULT_TOOL_CALL_TIMEOUT_MS,
     protocolVersion: PROTOCOL_VERSION,
     skillPrefix: input.skillPrefix ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
+    listen: input.listen ?? defaults.listen,
+    skills: input.skills ?? defaults.skills,
   };
   if (!Number.isInteger(entry.toolCallTimeoutMs) || entry.toolCallTimeoutMs < 1) {
     throw new Error(`${path}.toolCallTimeoutMs: must be a positive integer`);
@@ -146,6 +165,10 @@ export interface ManagerServer {
 export interface Conflict {
   readonly name: string;
   readonly reason: string;
+  /** The mcp-manager server that already runs it. */
+  readonly server: string;
+  /** Whether the name or the endpoint matched. */
+  readonly kind: 'name' | 'endpoint';
 }
 
 /**
@@ -161,13 +184,13 @@ export function findManagerConflicts(ours: Readonly<Record<string, ServerEntry>>
     if (!entry.enabled) continue;
     const sameName = live.find((m) => m.name === name);
     if (sameName !== undefined) {
-      conflicts.push({ name, reason: `mcp-manager already runs a server named "${name}"; disable it there or rename this entry` });
+      conflicts.push({ name, server: name, kind: 'name', reason: `mcp-manager already runs a server named "${name}"; disable it there or rename this entry` });
       continue;
     }
     const key = endpointKey(entry);
     const sameEndpoint = live.find((m) => endpointKey(m) === key);
     if (sameEndpoint !== undefined) {
-      conflicts.push({ name, reason: `mcp-manager server "${sameEndpoint.name}" already connects to the same endpoint; disable it there` });
+      conflicts.push({ name, server: sameEndpoint.name, kind: 'endpoint', reason: `mcp-manager server "${sameEndpoint.name}" already connects to the same endpoint; disable it there` });
     }
   }
   return conflicts;

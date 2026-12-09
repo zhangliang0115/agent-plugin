@@ -7,3 +7,4 @@ export * from './server-entry.ts';
 export * from './server-view.ts';
 export * from './key-value-lines.ts';
 export * from './tool-list.ts';
+export * from './client-entry.ts';

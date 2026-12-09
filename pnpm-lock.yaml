@@ -97,7 +97,11 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
 
-  plugins/mcp-ui/core: {}
+  plugins/mcp-ui/core:
+    dependencies:
+      '@zhangliang0115/mcp-client-core':
+        specifier: workspace:*
+        version: link:../../mcp-client/core
 
   plugins/mcp-ui/dsh:
     devDependencies:
@@ -110,6 +114,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: 3.19.0
         version: 3.19.0
+      '@zhangliang0115/mcp-client-core':
+        specifier: workspace:*
+        version: link:../../mcp-client/core
       '@zhangliang0115/mcp-ui-core':
         specifier: workspace:*
         version: link:../core

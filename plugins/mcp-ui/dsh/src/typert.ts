@@ -14,7 +14,7 @@ export const TYPERT = {
   model: {
     services: [
       {
-        description: 'MCP servers with live status and tools, for the MCP management page.',
+        description: 'MCP servers of mcp-manager and mcp-client with live status and tools, for the MCP management page.',
         summary: 'MCP servers with live status and tools.',
         tags: [],
         jsDoc: '/** MCP servers with live status and tools, for the MCP management page. */',
@@ -27,6 +27,20 @@ export const TYPERT = {
             signature: WATCH_SIGNATURE,
             summary: 'Stream the complete server list on subscription and after each change.',
             jsDoc: '/** Stream the complete server list on subscription and after each change. */',
+          },
+          {
+            kind: 'method',
+            name: 'restartClient',
+            signature: 'restartClient(name: string): Promise<{ ok: true } | { ok: false; message: string }>',
+            summary: 'Reconnect one mcp-client server.',
+            jsDoc: '/** Reconnect one mcp-client server. */',
+          },
+          {
+            kind: 'method',
+            name: 'probeClient',
+            signature: 'probeClient(name: string): Promise<ClientProbeResult>',
+            summary: 'Connect once to one mcp-client server and list its tools.',
+            jsDoc: '/** Connect once to one mcp-client server and list its tools. */',
           },
         ],
         types: [],

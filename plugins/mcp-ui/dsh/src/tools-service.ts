@@ -3,6 +3,7 @@
  * binding naming the service itself; first-party services get it by extending `TypertRemoteService`,
  * which is not part of the runtime this package can import, so the same frozen binding is built here. @module
  */
+import type { ClientProbeResult } from '@zhangliang0115/mcp-client-core/entry';
 import type { ServerToolsView } from '@zhangliang0115/mcp-ui-core';
 import { watchTools, type ToolsSource } from './tools-watch.ts';
 
@@ -20,6 +21,10 @@ export interface TypertBinding {
 export interface McpToolsService {
   /** Every MCP server with status and tools; the full list on subscription and after each change. */
   watch(signal: AbortSignal): AsyncIterable<ServerToolsView[]>;
+  /** Reconnect one mcp-client server; a failure is a result, not a throw. */
+  restartClient(name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
+  /** One-off connection to an mcp-client server with its current entry. */
+  probeClient(name: string): Promise<ClientProbeResult>;
 }
 
 export class McpToolsServiceImpl implements McpToolsService {
@@ -33,5 +38,13 @@ export class McpToolsServiceImpl implements McpToolsService {
 
   watch(signal: AbortSignal): AsyncIterable<ServerToolsView[]> {
     return watchTools(this.source, signal);
+  }
+
+  restartClient(name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
+    return this.source.restartClient(name);
+  }
+
+  probeClient(name: string): Promise<ClientProbeResult> {
+    return this.source.probeClient(name);
   }
 }

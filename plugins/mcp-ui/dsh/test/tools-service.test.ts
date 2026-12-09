@@ -7,6 +7,9 @@ import type { ToolsSource } from '../src/tools-watch.ts';
 const SOURCE: ToolsSource = {
   list: () => [{ name: 'fs', configured: true, status: { state: 'connected', toolCount: 1 } }],
   definitions: () => [{ name: 'mcp__fs__read', description: 'Read a file' }],
+  clientViews: () => [],
+  restartClient: async () => ({ ok: true as const }),
+  probeClient: async () => ({ ok: false as const, message: 'none' }),
   onChange: () => () => {},
 };
 
