@@ -130,3 +130,46 @@
 - 现象：`mcp-ui` 可以拒绝对被禁用工具的调用（`tools/pre-execute`），Code Mode 下还能在 `code-mode` 里把它从说明文字里去掉；DSH 自带执行器的 preset 下，模型仍会在工具列表里看到它，调用时才被拒绝。
 - 原因：DSH 隐藏单个工具的支持机制是注册时的 `when` 条件，MCP 工具由 `dsh-mcp-client` 注册，不传任何选项；`tools.restrict` 只能在 agent 作用域调用，部署层插件用不了。
 - 处理：只拒绝不隐藏。要完整支持，需要 `dsh-mcp-client` 给注册开放 `when`，或 DSH 提供全局的工具可见性过滤。
+
+## 2026-12-09 DSH 自带 MCP 客户端的 capabilities 写死为空，插件补不了
+- 状态：已规避（新插件 `mcp-client` 自带 SDK，见 ADR 0011）
+- 现象：repl-server 的 `run_script` 在 DSH 里 60.0 秒就报 `Request timed out`；DSH 读不到 repl-server 的 `skills/list`；声明 `taskSupport: required` 的工具一调用就报错。
+- 原因：`dsh-mcp-client/src/connection.ts:285` 以 `capabilities: {}` 建 SDK 客户端，默认超时 60000 ms（`src/index.ts:46`），`src/tools.ts:306` 拒绝必需 task 的工具；自带 SDK 2.2.0 没有 skills 扩展。插件没有注入口。
+- 处理：独立插件；要切过去的服务器先在 `mcp-manager` 停用，避免同一服务器连两次、工具名冲突。
+
+## 2026-12-09 MCP SDK 2.5.0 的默认协商仍是旧版
+- 状态：已规避（显式 `versionNegotiation: { mode: { pin: '2026-07-28' } }`）
+- 现象：`@modelcontextprotocol/client` 2.5.0 的 `LATEST_PROTOCOL_VERSION` 是 `2025-11-25`，`versionNegotiation` 默认 `legacy`，不配置就走 `initialize`。
+- 处理：固定 2026-07-28；`auto` 在 HTTP 上探测超时会直接报错，回退也会掩盖配置问题，所以不用。tasks 扩展 SDK 只给了 `ClientExtension` 与 `acceptResultType`，轮询要自己写；带类型的 `callTool()` 对 `resultType: task` 报 `UnsupportedResultType`。
+
+## 2026-12-09 ADR 编号 0008 已被插件内 ADR 占用
+- 状态：已解决
+- 现象：派发说明要求写「ADR 0008」，但全仓序列里 0008–0010 已是 `plugins/repl-server/docs/decisions/` 下的插件内 ADR（`docs/decisions/README.md` 规定插件内 ADR 也按全仓序列编号）。
+- 处理：新 ADR 用 0011（`docs/decisions/0011-dsh-mcp-client-2026.md`）。
+
+## 2026-12-09 测试替身漏了 inject 的语义，测试进程挂住不退出
+- 状态：已解决
+- 现象：adapter 测试的 `FakeHost.inject` 把宿主对象本身传给回调，回调里 `inner.systemPrompt` 为 undefined，`apply` 抛错；之前已经建立的 HTTP 连接没有关闭，`node --test` 不退出，看上去像超时。
+- 处理：替身把服务表传给回调，与 Cordis 的 `ctx.inject(deps, cb)` 一致。排查时先单独跑一次 `apply`，看抛出的第一条错误。
+
+## 2026-12-09 新 profile 的 cordis.patch.yml 只有一行 `[]`
+- 状态：已解决（INSTALL.md 写明）
+- 现象：`--from-default-profile headless` 建出的 `cordis.patch.yml` 末尾是 `[]`，直接在后面追加 `- id: ...` 会让 `--dump-config` 报 YAML 解析错误。
+- 处理：先删掉 `[]` 行再追加。
+
+## 2026-12-09 `pnpm test` 偶发失败，与新插件无关
+- 状态：未解决（只记录，未修）
+- 现象：完整 `pnpm test` 有时失败，失败项不固定：`scripts/test/validate.test.ts` 报 Node 测试运行器的 `Unable to deserialize cloned data due to invalid or unsupported version`；另一次是 `plugins/repl-server/server` 的 `fixture success, fence and invalid modes`（耗时约 2.2 秒）。两处单独重跑都通过。
+- 证据：`scripts/` 与根 `package.json` 相对 HEAD 无改动，只跑 `node --test scripts/test/*.test.ts`，20 次里 3 次失败；`pnpm test --workspace-concurrency=1` 两次，一次通过、一次因 `validate.test.ts` 失败。未在改动之前的提交上做对照。
+- 推断：Node 运行器在该环境下的偶发问题，加上并行负载下的时间敏感测试，不是 `plugins/mcp-client` 引入的。
+
+## 2026-12-09 schemastery 把缺省的嵌套对象填成 `{}`
+- 状态：已规避（`plugins/mcp-client/dsh/src/config.ts` 的 `toEntryInput` 丢掉空的 `auth`）
+- 现象：`z.object({ auth: z.object({...}) })` 解析不含 `auth` 的输入，得到 `auth: {}`，不是 `undefined`；内层字段加 `.required()` 时，外层不写 `auth` 也会报 `$.auth.type missing required value`。另外 `z.object` 保留 schema 里没有声明的键。
+- 证据：`@deepseek-ai/schemastery` 3.19.0 本地实测（2026-12-09）。
+- 处理：内层字段不加 `.required()`，必填与按类型的字段校验放在 core 的 `normalizeAuth`；adapter 把全空的 `auth` 当作没写。
+
+## 2026-12-09 DSH 内置的 `runtime/bin/node` 不能直接运行
+- 状态：已规避
+- 现象：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/bin/node` 是 shell 包装，`exec "$DSH_DESKTOP_NODE_EXECUTABLE"`；在终端里直接跑报 `exec: : not found`。
+- 处理：用 `ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" <script.mjs>`，`process.version` 为 v24.21.0；脚本要先打成 `.mjs`，不直接跑 `.ts`。

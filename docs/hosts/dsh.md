@@ -1,6 +1,6 @@
 # DSH（DeepSeek Harness）
-- 核对版本：DSH `0.2.2-rc.3`（上游 tag `dsh-v0.2.2-rc.3`，提交 `39163dd`；npm dist-tag `next`）。本机 `/Applications/DeepSeek Harness.app` 的 `CFBundleShortVersionString` 与 `dsh --version` 均为 `0.2.2-rc.3`。
-- 核对日期：2026-11-15
+- 核对版本：DSH `0.2.2-rc.5`。本机 `/Applications/DeepSeek Harness.app` 的 `CFBundleShortVersionString` 与 `dsh --version` 均为 `0.2.2-rc.5`，内置 Node `24.21.0`（`Contents/Resources/runtime/versions.json`）。rc.5 只重新核对了「MCP 客户端（rc.5）」一节涉及的包；其余小节最后核对于 rc.3（提交 `39163dd`），未在 rc.5 上重做。
+- 核对日期：2026-12-09（rc.5 的 MCP 部分）；2026-11-15/16（其余小节，rc.3）
 - 官方仓库：<https://github.com/deepseek-ai/deepseek-harness>
 - 插件指南（第三方，已对照上游）：<https://www.ssdnodes.com/learn/write-your-own-dsh-plugin>
 - 稳定性：**开发者预览**，README 明确会有破坏性变更。字段名在 rc 之间会改，用之前对照当时的上游文档
@@ -107,9 +107,21 @@ dsh --profile <name> --json "<task>"          # profile 含 dsh-headless 时：�
 - 桌面版进程：`quit` 后马上 `open` 可能留下两个进程，窗口读不到界面信息；等旧进程退出再启动。
 - `agent-desktop` 在 zsh 里写 `$R:e10` 会被当成 `:e` 修饰符展开，ref 要写成 `${R}:e10`。
 
+## MCP 客户端（rc.5，2026-12-09 核对）
+来源：`app.asar` 解包后 `dsh/node_modules/@deepseek-ai/` 下的源码（`npx @electron/asar extract`），npm 上同名包 `0.2.2-rc.5` 均已发布。
+- **自带客户端的 capabilities 为空**：`dsh-mcp-client/src/connection.ts:285` 用 `new Client(..., { capabilities: {}, versionNegotiation: { mode: 'auto' } })`。服务器因此不能发起 elicitation，也看不到客户端支持 tasks、skills 扩展。插件没有入口改它。自带 SDK 版本是 `@modelcontextprotocol/client` 2.2.0（`dsh-mcp-client` 的 `dependencies`）。
+- **「必需 task」的工具会报错**：工具的 `execution.taskSupport === 'required'` 时，`createMcpToolDefinition` 的执行函数直接抛出 `Tool "<name>" requires task-based execution, which this bridge does not support`（`src/tools.ts:306`）。`taskRequired` 是 `createMcpToolDefinition` 的选项，传 `false` 就不检查。
+- **工具调用默认超时 60000 ms**：`DEFAULT_TOOL_CALL_TIMEOUT_MS`（`src/index.ts:46`），`mcp-manager` 的条目可用 `toolCallTimeoutMs` 覆盖。
+- **`ctx.mcpManager.register(name, entry)`**（`dsh-mcp-manager/src/index.ts:288`）：插件可以在自己的生命周期内登记一个服务器，登记期间视为启用；与已配置或已登记的名字重复时抛错。登记的服务器仍由自带 `dsh-mcp-client` 连接，所以不能借它改 capabilities。`ctx.mcpManager.list()` 返回 `{ name, configured, status }`，停用的服务器 `status.state` 为 `disabled`；`config.servers.get()` 可读条目原文。
+- **对外导出**：`dsh-mcp-client` 导出 `createMcpToolDefinition(ctx, { name, rawName, description, inputSchema, outputSchema, taskRequired, call })`（`src/index.ts:30`），提供与自带客户端相同的结果校验、文本投影与图片落盘；`call` 返回原始 `CallToolResult`。
+- **资源与说明**：自带客户端用 `ctx.inject(['mcpResources'], …)` 调 `mcpResources.register(server, { request })`，用 `ctx.inject(['systemPrompt'], …)` 加 section（`order: getSectionOrder('MCP_SERVERS')`，文本 `### MCP server: <name>`），见 `src/server-context.ts:28`。`mcpResources` 同一作用域内服务器名不能重复。
+- **skills**：`ctx.skills.registerProvider(create)`（`dsh-skill/src/index.ts:390`）按需加载，`create` 收到 `{ signal, invalidate }`；`ctx.skills.register(skill)`（`:439`）要求一开始给出 `content`。候选必须有 kebab-case 名、非空描述、`source`、有限的 `rank`、`provider` 等于提供方名；内置 rank：runtime 250、bundled 600，数值小的胜出。
+- **用户提问**：`ctx.userQuestions.ask({ questions, agent?, signal? })`（`dsh-user-questions/src/index.ts:291`）。没有应答端时报 `UserQuestionError`，`code` 为 `NO_PROVIDER`；传了 `agent` 时它必须是当前活着的根 agent，子 agent 会报 `DELEGATED_CALLER`。
+- **工具定义的 `timeoutMs`**：可选，省略即没有宿主层截止时间（`dsh-tools/src/contracts.ts:64-70`）。
+
 ## 本项目约定
 - adapter 目录 `plugins/<name>/dsh/` 是一个独立 workspace 包。
-- 锁定的 DSH 版本：`0.2.2-rc.3`（精确版本写在 `plugins/*/dsh/package.json` 的 `peerDependencies` 与 `devDependencies` 中）。
+- 锁定的 DSH 版本：`code-mode`、`mcp-ui` 为 `0.2.2-rc.3`，`mcp-client` 为 `0.2.2-rc.5`（精确版本写在各 `plugins/*/dsh/package.json` 的 `peerDependencies` 与 `devDependencies` 中）。两者不一致，前两个插件在 rc.5 上没有重新验证。
 
 ## 已知问题
 - `--json` 事件流只记录外层工具调用。`run_code` 里的子调用不出现在事件流中，只能通过流水线监听器观察（`friction.md`）。

@@ -1,0 +1,25 @@
+# 变更记录
+
+## 0.2.0（2026-12-09）
+
+- 新增：HTTP 服务器可选声明 `auth`，用 OAuth `client_credentials` 授权，不需要浏览器。三种客户端认证：`client-credentials`（客户端密钥，`client_secret_basic`）、`private-key-jwt`（私钥签名的 JWT 断言）、`static-jwt`（预签断言），用 SDK 2.5.0 的 `ClientCredentialsProvider`、`PrivateKeyJwtProvider`、`StaticPrivateKeyJwtProvider`。
+- `auth.issuer` 必填，作为 SDK 的 `expectedIssuer`：凭据只发给这个授权服务器。
+- 凭据只写名字（`clientSecretRef`、`privateKeyRef`、`assertionRef`），连接时从 DSH 凭据（`ctx.credentials`）读取，没有凭据服务时读进程环境变量；凭据更新事件触发重连。
+- 读到的凭据与取到的令牌从错误信息和日志里替换为 `[redacted]`；SDK 认证警告写进宿主日志。
+- 配置校验：`auth` 不能用于 stdio，不能与 `headers.Authorization` 同时写，不接受不属于所选 `type` 的字段；`*Ref` 不是变量名时报错且不回显它的值。
+- 不声明 `auth` 的服务器行为不变：不发 `Authorization`、不读凭据。
+- clientInfo 版本改为 0.2.0。
+
+## 0.1.0（2026-12-09）
+
+- 新增：DSH 插件 `@zhangliang0115/mcp-client-dsh`，自带 `@modelcontextprotocol/client` 2.5.0，与 DSH 自带的 `dsh-mcp-client` 并存。
+- 版本协商固定为 2026-07-28：首个请求是 `server/discover`，之后每个请求带 `_meta`（协议版本、clientInfo、clientCapabilities）。服务器不提供 2026-07-28 时连接失败，不回退到 `initialize`。
+- 客户端能力只声明 `elicitation.form` 与扩展 `io.modelcontextprotocol/tasks`；不声明已弃用的 roots、sampling、logging。
+- 工具：沿用 DSH 的工具命名（`mcp__<server>__<tool>`）与结果投影（`createMcpToolDefinition`）；`tools/list` 按 `ttlMs`/`cacheScope` 由 SDK 缓存；每个请求的超时默认 120000 ms，与 code-mode 的 `timeoutMs` 一致，不设宿主层整体超时。
+- tasks：服务器返回 `resultType: task` 时按 `pollIntervalMs` 轮询 `tasks/get`，`input_required` 时向用户提问并用 `tasks/update` 回答（同一 key 只问一次），调用方取消时发 `tasks/cancel`。「必需 task」的工具可以正常调用。
+- MRTR：`tools/call` 返回 `input_required` 时把 `elicitation/create` 转成 DSH 的用户提问，用新的请求 id 重试并原样回传 `requestState`；最多 8 轮；没有提问服务或用户中止时回答 `cancel`。
+- subscriptions/listen：服务器声明 `listChanged` 时打开长连接，收到 `tools/list_changed` 重新注册工具；非正常断开后退避重连并把订阅的列表当作已变化。
+- skills：服务器声明 `io.modelcontextprotocol/skills` 时作为 DSH skill 提供方，名字加服务器前缀，描述标出来源，`SKILL.md` 只在加载时读取并校验 digest 与 frontmatter；`allowed-tools` 等 frontmatter 不生效。
+- resources 与服务器说明：注册到 DSH 的 MCP 资源工具与系统提示词，与自带客户端相同。
+- 与 `mcp-manager` 的边界：同名或同一端点的服务器若已在 `mcp-manager` 里启用，本插件跳过并记警告。
+- core 里实现了 `prompts/list`、`prompts/get`、`completion/complete` 客户端方法，DSH adapter 不把它们暴露给模型。

@@ -1,0 +1,89 @@
+# MCP 客户端（mcp-client）
+
+DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连接 MCP 服务器，按 MCP 2026-07-28 工作。它与 DSH 自带的 `dsh-mcp-client` 并存，用来连接需要 2026-07-28 新功能的服务器。决策见 [ADR 0011](../../docs/decisions/0011-dsh-mcp-client-2026.md)，安装见 [INSTALL.md](INSTALL.md)。
+
+| 宿主 | 状态 | 版本 |
+|---|---|---|
+| DSH | experimental | 0.2.0，DSH `>= 0.2.2-rc.5` |
+| Claude Code、Pi | 不支持 | 见 `plugin.meta.json` |
+
+## 做什么
+
+- **版本协商**：固定 2026-07-28。首个请求是 `server/discover`，HTTP 头带 `MCP-Protocol-Version: 2026-07-28`、`Mcp-Method`，之后每个请求的 `_meta` 带协议版本、clientInfo 与 clientCapabilities。服务器不提供 2026-07-28 时连接失败，不回退。
+- **工具**：注册为 `mcp__<server>__<tool>`，命名与结果投影（文本、图片落盘）沿用 DSH 自带客户端。`tools/list` 遵守 `ttlMs`/`cacheScope`：新鲜时不重复请求，过期后在下一次调用该服务器结束后重新获取，不做后台轮询（`ttlMs` 为 0 的情况见「限制」）。
+- **超时**：每个请求默认 120000 ms（`toolCallTimeoutMs`，与 code-mode 的 `timeoutMs` 相同）。工具定义不设宿主层 `timeoutMs`。服务器返回 task 时，轮询只受调用方取消控制，不受单个请求的超时限制。
+- **tasks 扩展**（`io.modelcontextprotocol/tasks`）：按 `pollIntervalMs` 调 `tasks/get`（上限 30 秒，默认 1 秒）；`input_required` 时向用户提问，用 `tasks/update` 回答，同一 key 只问一次；调用方取消时发 `tasks/cancel`；`failed` 把 JSON-RPC 错误交给模型。
+- **多轮请求（MRTR）与 elicitation**：只声明 `elicitation.form`。`tools/call` 返回 `input_required` 时，表单字段转成 DSH 的用户提问（`ctx.userQuestions.ask`），第一题是「提供 / 拒绝」；用户回答后用新的请求 id 重试并原样回传 `requestState`。最多 8 轮。没有提问服务、用户中止或 URL 模式时回答 `cancel`。
+- **subscriptions/listen**：服务器在 capabilities 里声明 `listChanged` 时打开长连接；收到 `tools/list_changed` 立即重新注册工具。非正常断开后按 2 秒起的指数退避重新 listen，并把订阅的列表当作已变化。
+- **skills 扩展**（`io.modelcontextprotocol/skills`）：作为 DSH 的一个 skill 提供方（`ctx.skills.registerProvider`，名字 `mcp-client`）。
+  - skill 名为 `<skillPrefix>-<name>`（前缀默认是服务器名），同一服务器内重名时再加路径段；描述以 `[MCP <server>]` 开头，`source` 为 `mcp:<server>`。
+  - 列出 skill 时不读文件；加载时才读 `SKILL.md`，由 SDK 校验 size、digest 与 frontmatter，校验失败不加载。
+  - 加载的内容前面加一段来源说明，提示这是服务器提供的不可信内容；frontmatter（包括 `allowed-tools`）不传给 DSH。
+  - 排序优先级低于项目与用户 skill（rank 900），不会遮蔽本地 skill。按 `skills/list` 的 `ttlMs` 让 DSH 目录失效。
+- **resources 与服务器说明**：服务器注册到 DSH 的 MCP 资源工具（`ctx.mcpResources.register`），skill 的辅助文件经这些工具读取；`instructions` 以 `### MCP server: <name>` 进入系统提示词，上限 32768 字节。
+- **OAuth（不需要浏览器）**：HTTP 服务器可以声明 `auth`，用 OAuth `client_credentials` 授权，支持三种客户端认证：客户端密钥（`client-credentials`，`client_secret_basic`）、私钥签名的 JWT 断言（`private-key-jwt`）、预先签好的 JWT 断言（`static-jwt`），分别对应 SDK 的 `ClientCredentialsProvider`、`PrivateKeyJwtProvider`、`StaticPrivateKeyJwtProvider`。
+  - 首个请求不带令牌；服务器回 401 后，SDK 按受保护资源元数据（RFC 9728）找到授权服务器，取令牌并重试。令牌过期或被吊销时同样经 401 重新取令牌，不用 refresh token。
+  - 凭据只发给 `issuer` 指定的授权服务器；服务器宣称的授权服务器与 `issuer` 不同时拒绝连接，不发送凭据。令牌端点必须是 https（本机回环地址除外，SDK 规则）。
+  - 配置里只写凭据名（`clientSecretRef`、`privateKeyRef`、`assertionRef`），不写值。连接时先从 DSH 凭据（`ctx.credentials`；本地凭据提供方依次读凭据文件、启动环境、项目 `.env`、DSH home 的 `.env`）读取，profile 没有凭据服务时读进程环境变量。凭据名对应的值更新（`credentials/reference-updated`）时重连该服务器。
+  - 读到的密钥、私钥、断言、`client_id:secret` 的 base64 形式、取到的访问令牌，都从本连接的错误信息与日志里替换为 `[redacted]`；SDK 的认证警告写进宿主日志，不写 `console`。
+- **prompts、completion**：core 的 `McpConnection` 实现了 `listPrompts`、`getPrompt`、`complete`，DSH adapter 不把它们暴露给模型，也不注册命令。
+
+## 与 DSH 自带 MCP 的边界
+
+| 组件 | 职责 | 本插件的关系 |
+|---|---|---|
+| `dsh-mcp-client` | 一个服务器一个实例，capabilities 为空，超时 60 秒 | 并存；只复用它导出的 `createMcpToolDefinition` |
+| `mcp-manager` | 设置页里的服务器清单 | 只读：本插件启动和 `mcp-manager/status` 变化时读取，同名或同一端点（URL，或命令加参数）且未停用的服务器本插件不连 |
+| `mcp-ui` | 设置页界面、并行与禁用名单 | 不改；`mcp-ui` 的禁用名单靠 `tools/pre-execute` 拒绝，对本插件注册的工具同样有效 |
+| `code-mode` | `run_code` 执行器 | 不改；本插件的工具与其他工具一样经过流水线 |
+
+**同一服务器不连两次**：要让某个服务器走本插件，先在 `mcp-manager`（设置页「MCP」）里停用它，再写进本插件的 `servers`。停用后本插件会自动连上，不需要重启。
+
+## 配置
+
+插件行 id 为 `mcp-client`，配置在 profile 的 `cordis.patch.yml` 里该行的 `config` 下：
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `servers` | `{}` | 服务器表，键是服务器名（`[A-Za-z0-9_-]{1,32}`） |
+| `servers.<name>.transport` | 必填 | `stdio` 或 `streamable-http` |
+| `servers.<name>.url`、`headers` | — | HTTP 端点与请求头（值是字面量，不展开模板） |
+| `servers.<name>.command`、`args`、`env`、`cwd` | — | stdio 子进程；父进程环境去掉名字像凭据的变量与 `DSH_*` |
+| `servers.<name>.enabled` | `true` | 是否连接 |
+| `servers.<name>.toolCallTimeoutMs` | `120000` | 每个请求的超时 |
+| `servers.<name>.skillPrefix` | 服务器名 | skill 名前缀，kebab-case |
+| `servers.<name>.auth.type` | — | `client-credentials`、`private-key-jwt` 或 `static-jwt`；不写 `auth` 时不做 OAuth，行为与 0.1.0 相同 |
+| `servers.<name>.auth.clientId` | 必填 | OAuth `client_id` |
+| `servers.<name>.auth.issuer` | 必填 | 授权服务器的 `issuer`，https（回环地址可用 http）；凭据只发给它 |
+| `servers.<name>.auth.scope` | — | 申请的 scope，空格分隔 |
+| `servers.<name>.auth.clientSecretRef` | `client-credentials` 必填 | 客户端密钥的凭据名（`[A-Za-z_][A-Za-z0-9_]*`） |
+| `servers.<name>.auth.privateKeyRef`、`algorithm` | `private-key-jwt` 必填 | PKCS#8 PEM 私钥的凭据名；`RS256`/`RS384`/`RS512`/`PS256`/`PS384`/`PS512`/`ES256`/`ES384`/`ES512` |
+| `servers.<name>.auth.assertionRef` | `static-jwt` 必填 | 预签 JWT 断言的凭据名 |
+| `listen` | `true` | 是否打开 `subscriptions/listen` |
+| `skills` | `true` | 是否把 MCP skills 交给 DSH |
+
+## 网络
+
+插件只连接 `servers` 里配置的地址（HTTP URL 或本机子进程），没有内置的目标主机。
+
+## 限制
+
+- **OAuth 授权码流程**：不做需要浏览器的授权码流程，也不做动态客户端注册；只支持预先注册好的客户端走 `client_credentials`。只需要静态令牌的服务器仍可在 `headers` 里写 `Authorization`（与 `auth` 不能同时用）。
+- **OAuth 只接 streamable-http**：stdio 服务器不能声明 `auth`。
+- **令牌只在内存里**：重启或重连后重新取令牌。
+- **只支持 2026-07-28**：旧版服务器请继续用 DSH 自带客户端。
+- **stdio 的服务器端请求**：2026-07-28 没有服务器到客户端的请求通道，服务器提问只经 `input_required`。
+- **订阅资源更新**：`resourceSubscriptions` 由 core 支持，adapter 没有让模型订阅具体资源的入口。
+- **桌面版界面**：设置页没有本插件的界面，`servers` 需要手写在 profile 配置里。
+- **凭据模板**：`headers`、`env` 等字段不展开 DSH 的 `${credential:…}` 模板；凭据只经 `auth` 的 `*Ref` 字段读取。
+- **子 agent 的提问**：DSH 的 `userQuestions.ask` 拒绝子 agent 发起的提问（`DELEGATED_CALLER`），子 agent 调用的工具若要求用户输入，本插件回答 `cancel`。
+- **tools/list 的 `ttlMs` 为 0 时**：已注册的工具保持到 `list_changed` 或重连，不在每次调用后重新获取；`ttlMs` 大于 0 时，过期后在下一次调用结束后重新获取，列表没变就不重新注册。
+
+## 结构
+
+```text
+core/  McpConnection（协商、工具、tasks、MRTR、listen、skills、prompts、OAuth 与脱敏）、elicitation 映射、服务器条目与冲突判定、skill 命名
+dsh/   Cordis 插件：工具注册、skill 提供方、资源与系统提示词、用户提问、mcp-manager 冲突检查
+```
+
+core 的契约测试用 `core/test/fixture/http-fixture.ts`：一个讲 2026-07-28 的最小 Streamable HTTP 服务器，记录每个请求的 HTTP 头；设置 `oauth` 后它同时提供受保护资源元数据、授权服务器元数据与 `client_credentials` 令牌端点。

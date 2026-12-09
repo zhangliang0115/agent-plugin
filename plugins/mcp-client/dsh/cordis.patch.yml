@@ -1,0 +1,6 @@
+# Deployment-level row for the MCP 2026-07-28 client. Its settings namespace is the row id
+# `mcp-client`; servers go under `config.servers` (same entry shape as mcp-manager, plus
+# `skillPrefix`). A server that mcp-manager already runs is skipped, so disable it there first.
+- insert:
+    - id: mcp-client
+      name: '@zhangliang0115/mcp-client-dsh'

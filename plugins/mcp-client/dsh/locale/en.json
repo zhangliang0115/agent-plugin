@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "MCP client (2026-07-28)",
+    "description": "Connects MCP servers with the official MCP SDK: 2026-07-28 version negotiation, tool cache hints, MCP skills, subscriptions/listen, tasks and multi round-trip elicitation."
+  }
+}

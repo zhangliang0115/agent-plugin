@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "MCP 客户端（2026-07-28）",
+    "description": "用官方 MCP SDK 连接 MCP 服务器，支持 2026-07-28 版本协商、工具缓存提示、MCP skills、subscriptions/listen、tasks 与多轮请求中的用户提问。"
+  }
+}

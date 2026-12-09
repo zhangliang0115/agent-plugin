@@ -55,3 +55,4 @@
 | [0008](../../plugins/repl-server/docs/decisions/0008-native-ts-dom-admin-ui.md) | 管理端采用原生 TypeScript + DOM + esbuild | 已被 0009 取代 |
 | [0009](../../plugins/repl-server/docs/decisions/0009-react-antd-admin.md) | 管理端采用 React 19 + Ant Design 6 | 已接受 |
 | [0010](../../plugins/repl-server/docs/decisions/0010-tool-actions.md) | 把工具动作语义从 tags 拆成 actions | 已否决 |
+| [0011](0011-dsh-mcp-client-2026.md) | DSH 的 MCP 2026-07-28 客户端：独立插件自带官方 SDK | 已接受 |
