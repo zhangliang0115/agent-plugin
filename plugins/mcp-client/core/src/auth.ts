@@ -248,3 +248,21 @@ function withTokenRedaction(provider: OAuthClientProvider, redactor: Redactor): 
   }
   return provider;
 }
+
+/** OAuth error codes meaning the client's own credentials were refused; retrying with them cannot succeed. */
+const REJECTED_CLIENT_CODES = new Set(['invalid_client', 'unauthorized_client']);
+
+/**
+ * The OAuth error code when `error` (or its cause chain) is the authorization
+ * server refusing the client credentials (`invalid_client`,
+ * `unauthorized_client`); otherwise `undefined`. The SDK has already retried
+ * once without stored credentials before such an error reaches the caller.
+ * @param error - a failure from connect or a request.
+ */
+export function credentialRejection(error: unknown): string | undefined {
+  for (let e = error, depth = 0; e !== null && typeof e === 'object' && depth < 5; e = (e as { cause?: unknown }).cause, depth += 1) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'string' && REJECTED_CLIENT_CODES.has(code)) return code;
+  }
+  return undefined;
+}

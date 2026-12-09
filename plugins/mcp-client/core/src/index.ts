@@ -9,5 +9,5 @@ export { publicToolName } from './tool-name.ts';
 export { skillName, skillsToCatalog } from './skills.ts';
 export type { CatalogSkill } from './skills.ts';
 export { scrubEnv } from './env.ts';
-export { AUTH_TYPES, CREDENTIAL_REF_PATTERN, JWT_ALGORITHMS, REDACTED, Redactor, authRefs, normalizeAuth } from './auth.ts';
+export { AUTH_TYPES, CREDENTIAL_REF_PATTERN, JWT_ALGORITHMS, REDACTED, Redactor, authRefs, credentialRejection, normalizeAuth } from './auth.ts';
 export type { AuthInput, AuthType, SecretResolver, ServerAuth } from './auth.ts';

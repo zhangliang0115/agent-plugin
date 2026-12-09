@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.2.1（2026-12-09）
+
+- 修复：授权服务器以 `invalid_client` 或 `unauthorized_client` 拒绝客户端凭据时，不再按退避反复重连（之前每次都会把同一组错误凭据再发一遍，最长每 60 秒一次）。改为记一条错误日志，写明错误码和引用的凭据名，不含凭据值；凭据更新事件（`credentials/reference-updated`）或该服务器配置变化后恢复连接。
+- 测试：新增 stdio 端到端测试，用真实的 stdio 子进程 fixture 覆盖 2026-07-28 协商、`tools/list`、`tools/call`、`command`/`args`/`env`/`cwd` 的传递、父进程凭据变量不传给子进程、子进程退出后重连并重新注册工具，并检查 `env` 值与子进程 stderr 不进日志。实现无需改动。
+- clientInfo 版本改为 0.2.1。
+
 ## 0.2.0（2026-12-09）
 
 - 新增：HTTP 服务器可选声明 `auth`，用 OAuth `client_credentials` 授权，不需要浏览器。三种客户端认证：`client-credentials`（客户端密钥，`client_secret_basic`）、`private-key-jwt`（私钥签名的 JWT 断言）、`static-jwt`（预签断言），用 SDK 2.5.0 的 `ClientCredentialsProvider`、`PrivateKeyJwtProvider`、`StaticPrivateKeyJwtProvider`。

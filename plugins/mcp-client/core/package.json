@@ -1,6 +1,6 @@
 {
   "name": "@zhangliang0115/mcp-client-core",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Host-independent MCP 2026-07-28 client: version pinning, tools with cache hints, skills, subscriptions/listen, tasks, multi round-trip elicitation.",

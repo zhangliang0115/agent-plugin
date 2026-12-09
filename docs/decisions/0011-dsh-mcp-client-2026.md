@@ -29,7 +29,7 @@
 7. **工具命名与结果投影沿用 DSH**。命名算法与 `publicToolName` 相同（有对照测试），结果投影直接用 `dsh-mcp-client` 导出的 `createMcpToolDefinition`，所以服务器从自带客户端迁过来时工具名、会话历史、权限规则与 `mcp-ui` 名单都不变。
 8. **同一服务器不连两次**。本插件有自己的 `servers` 配置（行 id `mcp-client`，volatile）。启动、配置变化和 `mcp-manager/status` 事件时读 `ctx.mcpManager.list()` 与其 `servers` 配置：同名或同一端点、且未停用的服务器，本插件不连并记警告。用户在 `mcp-manager` 停用后，本插件自动接管。
 9. **超时**：每个请求默认 120000 ms，等于 code-mode 的 `timeoutMs`；工具定义不设宿主层 `timeoutMs`。
-10. **OAuth：0.2.0 只做不需要浏览器的 `client_credentials`（客户端密钥、私钥 JWT、预签 JWT），授权码流程不做**。授权码流程要打开浏览器并接收回调，DSH 插件没有对应的界面扩展点能在本机无头环境里验证；静态 `Authorization` 头仍可用，且不能与 `auth` 同时配置。非交互方式只对 fixture 服务器验证过，本机 repl-server 不支持 `client_credentials`。授权码流程仍记在 issue #15。
+10. **OAuth：0.2.0 只做不需要浏览器的 `client_credentials`（客户端密钥、私钥 JWT、预签 JWT），授权码流程不做**。授权码流程要打开浏览器并接收回调，DSH 插件没有对应的界面扩展点能在本机无头环境里验证；静态 `Authorization` 头仍可用，且不能与 `auth` 同时配置。非交互方式只对 fixture 服务器验证过，本机 repl-server 不支持 `client_credentials`。授权码流程仍记在 issue #15。从 0.2.1 起，授权服务器以 `invalid_client` 或 `unauthorized_client` 拒绝凭据时，该服务器停止重连，等凭据更新事件或配置变化再恢复，这样错误凭据不会被反复发出。
 11. **prompts、completion 只在 core 实现**，adapter 不暴露给模型；要不要做成命令待用户定（issue #16）。
 
 ## 后果

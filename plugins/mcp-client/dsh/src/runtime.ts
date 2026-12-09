@@ -8,7 +8,7 @@
  */
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
 import {
-  McpConnection, answersToElicitResult, authRefs, describe, elicitationToQuestions, findManagerConflicts,
+  McpConnection, answersToElicitResult, authRefs, credentialRejection, describe, elicitationToQuestions, findManagerConflicts,
   normalizeEntry, publicToolName, scrubEnv, skillsToCatalog,
 } from '@zhangliang0115/mcp-client-core';
 import type { CatalogSkill, ElicitRequestParams, ElicitResult, ManagerServer, ServerEntry, ToolList } from '@zhangliang0115/mcp-client-core';
@@ -18,7 +18,7 @@ import type {
   HostContext, McpManagerLike, SkillCandidateLike, SkillDefinitionLike, SkillProviderControlLike, UserQuestions,
 } from './host.ts';
 
-const CLIENT_INFO = { name: 'dsh-mcp-client-2026', version: '0.2.0' };
+const CLIENT_INFO = { name: 'dsh-mcp-client-2026', version: '0.2.1' };
 const PROVIDER_NAME = 'mcp-client';
 /** Behind project and user skills (dsh-skill ranks: runtime 250, bundled 600). */
 const SKILL_RANK = 900;
@@ -216,6 +216,13 @@ export class McpClientRuntime {
       await connection.close();
       if (server.connection === connection) server.connection = undefined;
       if (server.stopped || this.disposed) return;
+      const rejected = server.entry.auth === undefined ? undefined : credentialRejection(error);
+      if (rejected !== undefined && server.entry.auth !== undefined) {
+        // The same credentials will be refused again: wait for a credential update or a changed entry.
+        const refs = authRefs(server.entry.auth).map((r) => `"${r}"`).join(', ');
+        this.host.logger.error(`mcp-client(${server.name}): the authorization server rejected the client credentials (${rejected}); not retrying until credential ${refs} changes or this entry changes. ${describe(error)}`);
+        return;
+      }
       const wait = Math.min(RETRY_INITIAL_MS * 2 ** server.attempts, RETRY_MAX_MS);
       server.attempts += 1;
       this.host.logger.warn(`mcp-client(${server.name}): connect failed (${describe(error)}); retry in ${wait} ms`);

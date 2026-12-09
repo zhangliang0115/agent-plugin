@@ -28,10 +28,10 @@ pnpm install
 ```bash
 pnpm run build
 mkdir -p /tmp/mcp-client-pkg && pnpm pack --pack-destination /tmp/mcp-client-pkg
-tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.0.tgz
+tar -tzf /tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.1.tgz
 ```
 
-预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.0.tgz`。
+预期：`tar` 列出 `package/dist/index.js`、`package/cordis.patch.yml`、`package/package.json`、`package/locale/en.json`、`package/locale/zh.json`、`package/icon.svg`。下文用 `<tgz>` 表示 `/tmp/mcp-client-pkg/zhangliang0115-mcp-client-dsh-0.2.1.tgz`。
 
 ### 安装到测试 profile（命令行）
 
@@ -42,7 +42,7 @@ test -d "${DSH_HOME:-$HOME/.dsh}/profiles/<profile>" || "<dsh>" --profile <profi
 "<dsh>" plugin --profile <profile> add <tgz>
 ```
 
-第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.2.0`。
+第一条只在 profile 不存在时运行，因为 `--from-default-profile` 会覆盖已有 profile。预期第二条输出 `+ @zhangliang0115/mcp-client-dsh 0.2.1`。
 
 ### 安装到桌面版（未实测）
 
@@ -160,7 +160,7 @@ grep -o 'mcp__<name>__[A-Za-z0-9_-]*' /tmp/mcpc.jsonl | sort -u
 - 日志 `mcp-client(<name>): not connected: mcp-manager already runs ...` → `mcp-manager` 里同名或同一端点的服务器仍启用。在设置页停用它，本插件会自动连接。
 - 日志 `connect failed (...)` 并不断重试 → 服务器没有提供 2026-07-28（`server/discover` 的 `supportedVersions` 不含它），或鉴权失败（401）。鉴权失败时检查 `<TOKEN_ENV>` 是否在启动 DSH 的进程环境里。
 - 日志 `credential "<名字>" is not configured` → `auth` 里引用的凭据名没有值。按上文「OAuth」把值写进 DSH home 的 `.env` 或进程环境。
-- 日志 `connect failed (... invalid_client ...)` → 客户端密钥、私钥或断言不对，或客户端没有 `client_credentials` 权限。日志里的凭据已替换为 `[redacted]`。
+- 日志 `the authorization server rejected the client credentials (invalid_client); not retrying until credential "<名字>" changes or this entry changes` → 客户端密钥、私钥或断言不对，或客户端没有 `client_credentials` 权限（`unauthorized_client`）。插件停止重试，不再向授权服务器发送这组凭据。改正凭据值（DSH 凭据存储会发出更新事件）或改这一项配置后会自动重连；只改了进程环境变量、DSH 收不到更新事件时，需要重启 DSH。日志里的凭据已替换为 `[redacted]`。
 - 日志 `Authorization server mismatch` → `issuer` 与服务器宣称的授权服务器不一致；按上表重新取 `issuer`。
 - 日志 `servers.<name>.auth...` → 配置字段写错：字段不属于所选 `type`、缺必填字段，或 `*Ref` 里写成了值而不是名字。
 - `--dump-config` 报 YAML 解析错误，指向 `- id: mcp-client` → 文件里还留着 `[]` 一行。

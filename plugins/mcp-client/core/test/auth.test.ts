@@ -219,3 +219,25 @@ test('without auth no Authorization header is sent and no secret is resolved', a
     },
   );
 });
+
+test('credentialRejection recognises the refused-credentials OAuth codes only', async () => {
+  const { credentialRejection } = await import('../src/index.ts');
+  assert.equal(credentialRejection(Object.assign(new Error('x'), { code: 'invalid_client' })), 'invalid_client');
+  assert.equal(credentialRejection(new Error('wrapped', { cause: Object.assign(new Error('y'), { code: 'unauthorized_client' }) })), 'unauthorized_client');
+  assert.equal(credentialRejection(Object.assign(new Error('x'), { code: 'server_error' })), undefined);
+  assert.equal(credentialRejection(Object.assign(new Error('x'), { code: -32000 })), undefined);
+  assert.equal(credentialRejection('invalid_client'), undefined);
+});
+
+test('a wrong secret surfaces as invalid_client', async () => {
+  const { credentialRejection } = await import('../src/index.ts');
+  await withOAuth(
+    { clientId: 'cli', clientSecret: secret() },
+    (f) => ({ type: 'client-credentials', clientId: 'cli', issuer: f.origin, clientSecretRef: 'FX_SECRET' }),
+    { FX_SECRET: secret() },
+    async ({ connection }) => {
+      const error = await connection.connect().then(() => undefined, (e: unknown) => e);
+      assert.equal(credentialRejection(error), 'invalid_client');
+    },
+  );
+});

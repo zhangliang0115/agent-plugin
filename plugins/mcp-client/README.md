@@ -4,7 +4,7 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 
 | 宿主 | 状态 | 版本 |
 |---|---|---|
-| DSH | experimental | 0.2.0，DSH `>= 0.2.2-rc.5` |
+| DSH | experimental | 0.2.1，DSH `>= 0.2.2-rc.5` |
 | Claude Code、Pi | 不支持 | 见 `plugin.meta.json` |
 
 ## 做什么
@@ -20,11 +20,13 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
   - 列出 skill 时不读文件；加载时才读 `SKILL.md`，由 SDK 校验 size、digest 与 frontmatter，校验失败不加载。
   - 加载的内容前面加一段来源说明，提示这是服务器提供的不可信内容；frontmatter（包括 `allowed-tools`）不传给 DSH。
   - 排序优先级低于项目与用户 skill（rank 900），不会遮蔽本地 skill。按 `skills/list` 的 `ttlMs` 让 DSH 目录失效。
+- **stdio 服务器**：用 `command`、`args`（不经 shell）、`env`、`cwd` 启动子进程，协议同样固定 2026-07-28。子进程环境是父进程环境去掉名字像凭据的变量与 `DSH_*`，再加上 `env`；子进程的 stderr 丢弃，不进宿主日志。子进程退出时本插件注销它的工具并重新启动，工具重新注册。
 - **resources 与服务器说明**：服务器注册到 DSH 的 MCP 资源工具（`ctx.mcpResources.register`），skill 的辅助文件经这些工具读取；`instructions` 以 `### MCP server: <name>` 进入系统提示词，上限 32768 字节。
 - **OAuth（不需要浏览器）**：HTTP 服务器可以声明 `auth`，用 OAuth `client_credentials` 授权，支持三种客户端认证：客户端密钥（`client-credentials`，`client_secret_basic`）、私钥签名的 JWT 断言（`private-key-jwt`）、预先签好的 JWT 断言（`static-jwt`），分别对应 SDK 的 `ClientCredentialsProvider`、`PrivateKeyJwtProvider`、`StaticPrivateKeyJwtProvider`。
   - 首个请求不带令牌；服务器回 401 后，SDK 按受保护资源元数据（RFC 9728）找到授权服务器，取令牌并重试。令牌过期或被吊销时同样经 401 重新取令牌，不用 refresh token。
   - 凭据只发给 `issuer` 指定的授权服务器；服务器宣称的授权服务器与 `issuer` 不同时拒绝连接，不发送凭据。令牌端点必须是 https（本机回环地址除外，SDK 规则）。
   - 配置里只写凭据名（`clientSecretRef`、`privateKeyRef`、`assertionRef`），不写值。连接时先从 DSH 凭据（`ctx.credentials`；本地凭据提供方依次读凭据文件、启动环境、项目 `.env`、DSH home 的 `.env`）读取，profile 没有凭据服务时读进程环境变量。凭据名对应的值更新（`credentials/reference-updated`）时重连该服务器。
+  - 授权服务器拒绝客户端凭据（OAuth 错误码 `invalid_client` 或 `unauthorized_client`，SDK 已先丢弃缓存再试过一次）时，该服务器不再按退避重连，日志写一条 `rejected the client credentials` 说明原因与引用的凭据名，不含凭据值。凭据更新事件或该服务器的配置变化后恢复连接。其他连接失败（网络、服务器没有 2026-07-28、凭据缺失）仍按 1 秒起、上限 60 秒的退避重试。
   - 读到的密钥、私钥、断言、`client_id:secret` 的 base64 形式、取到的访问令牌，都从本连接的错误信息与日志里替换为 `[redacted]`；SDK 的认证警告写进宿主日志，不写 `console`。
 - **prompts、completion**：core 的 `McpConnection` 实现了 `listPrompts`、`getPrompt`、`complete`，DSH adapter 不把它们暴露给模型，也不注册命令。
 
@@ -85,5 +87,7 @@ DSH 插件。用官方 TypeScript SDK `@modelcontextprotocol/client` 2.5.0 连�
 core/  McpConnection（协商、工具、tasks、MRTR、listen、skills、prompts、OAuth 与脱敏）、elicitation 映射、服务器条目与冲突判定、skill 命名
 dsh/   Cordis 插件：工具注册、skill 提供方、资源与系统提示词、用户提问、mcp-manager 冲突检查
 ```
+
+core 的 stdio 端到端测试用 `core/test/fixture/stdio-server.ts`：一个讲 2026-07-28 的最小 stdio 服务器（`server/discover`、`tools/list`、`tools/call`），能回显自己的 cwd、argv 与环境变量，也能按要求退出。
 
 core 的契约测试用 `core/test/fixture/http-fixture.ts`：一个讲 2026-07-28 的最小 Streamable HTTP 服务器，记录每个请求的 HTTP 头；设置 `oauth` 后它同时提供受保护资源元数据、授权服务器元数据与 `client_credentials` 令牌端点。

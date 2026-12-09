@@ -98,7 +98,7 @@ test('a wrong secret keeps the server unconnected and no log line holds the secr
     assert.deepEqual(host.live(), []);
     assert.ok(fixture.tokenRequests.length >= 1);
     const text = host.logs.map((l) => l.message).join('\n');
-    assert.match(text, /mcp-client\(fx\): connect failed/);
+    assert.match(text, /mcp-client\(fx\): the authorization server rejected the client credentials \(invalid_client\)/);
     assert.equal(text.includes(wrong), false, 'secret leaked into logs');
     assert.equal(text.includes(Buffer.from(`cli:${wrong}`).toString('base64')), false);
   } finally { await done(); }
@@ -156,3 +156,50 @@ async function waitFor(predicate: () => boolean, timeoutMs = 4000): Promise<void
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+test('invalid_client stops reconnecting, logs why without the secret, and a credential update resumes', async () => {
+  const host = new FakeHost();
+  const wrong = secret();
+  const good = secret();
+  const values: Record<string, string> = { FX_SECRET: wrong };
+  host.services.credentials = { resolve: async (ref: string) => (values[ref] === undefined ? undefined : { value: values[ref]!, source: 'file' }) };
+  const { fixture, done } = await start(host, (f) => ({ auth: { type: 'client-credentials', clientId: 'cli', issuer: f.origin, clientSecretRef: 'FX_SECRET' } }), { clientId: 'cli', clientSecret: good, echoCredentialOnError: true });
+  try {
+    assert.deepEqual(host.live(), []);
+    const attempts = fixture.tokenRequests.length;
+    assert.ok(attempts >= 1);
+    // Backoff would retry after 1 s and again after 2 s; nothing may be sent.
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(fixture.tokenRequests.length, attempts, 'retried with rejected credentials');
+    const text = host.logs.map((l) => l.message).join('\n');
+    assert.match(text, /mcp-client\(fx\): the authorization server rejected the client credentials \(invalid_client\); not retrying until credential "FX_SECRET" changes or this entry changes/);
+    assert.equal(text.includes(wrong), false);
+    assert.doesNotMatch(text, /retry in \d+ ms/);
+    values.FX_SECRET = good;
+    host.emit('credentials/reference-updated', 'FX_SECRET');
+    await waitFor(() => host.live().length === 1);
+    await host.registered.filter((r) => !r.disposed)[0]!.def.execute({}, exec());
+  } finally { await done(); }
+});
+
+test('invalid_client stops reconnecting, and a changed entry resumes', async () => {
+  const host = new FakeHost();
+  const good = secret();
+  host.services.credentials = credentials({ BAD: secret(), GOOD: good });
+  const fixture = new HttpFixture();
+  fixture.oauth = { clientId: 'cli', clientSecret: good };
+  fixture.tools = [echoTool];
+  fixture.capabilities = { tools: {} };
+  await fixture.start();
+  let servers = { fx: { transport: 'streamable-http', url: fixture.url, auth: { type: 'client-credentials', clientId: 'cli', issuer: fixture.origin, clientSecretRef: 'BAD' } } };
+  await apply(host as never, { servers: { get: () => servers }, listen: true, skills: true } as never);
+  try {
+    assert.deepEqual(host.live(), []);
+    const attempts = fixture.tokenRequests.length;
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(fixture.tokenRequests.length, attempts);
+    servers = { fx: { ...servers.fx, auth: { ...servers.fx.auth, clientSecretRef: 'GOOD' } } };
+    host.emit('loader/volatile-update');
+    await waitFor(() => host.live().length === 1);
+  } finally { await host.dispose(); await fixture.close(); }
+});
